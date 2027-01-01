@@ -15,6 +15,7 @@ use keepsake_saves::model::Manifest;
 use keepsake_saves::engine::registry::WineRegistry;
 
 use crate::detail::{roots_summary, GameRootsSummary};
+use crate::discover;
 use crate::library::{self, ManualGame};
 use crate::manifest::{ManifestCache, ManifestRefreshOutcome, ManifestStatus};
 use crate::paths::HostEnv;
@@ -38,8 +39,11 @@ impl KeepsakeHost {
         &self.env
     }
 
-    /// Steam games plus manual games, sorted for display.
+    /// Steam games plus manual games (games found in configured library
+    /// folders are merged into the manual list first), sorted for display.
     pub fn list_games(&self) -> Result<Vec<SavesGame>> {
+        let manifest = &self.manifest;
+        discover::refresh_library_games(&self.env, || manifest.cached())?;
         library::list_games(&self.env)
     }
 

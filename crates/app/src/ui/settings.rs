@@ -16,6 +16,8 @@ enum SettingsAction {
     RefreshManifest,
     AddRestorePath,
     RemoveRestorePath(usize),
+    AddLibraryRoot,
+    RemoveLibraryRoot(usize),
     AddManual,
     EditManual(ManualGame),
     DeleteManual(ManualGame),
@@ -105,6 +107,32 @@ impl KeepsakeApp {
                         action = Some(SettingsAction::AddRestorePath);
                     }
 
+                    ui.add_space(6.0);
+                    theme::section(ui, strings::SETTINGS_LIBRARY_ROOTS);
+                    ui.weak(strings::SETTINGS_LIBRARY_ROOTS_HINT);
+                    let mut remove_root: Option<usize> = None;
+                    for (index, root) in self.settings_form.library_roots.iter_mut().enumerate() {
+                        ui.horizontal(|ui| {
+                            ui.add(
+                                egui::TextEdit::singleline(root)
+                                    .hint_text(strings::SETTINGS_LIBRARY_ROOTS_PLACEHOLDER)
+                                    .desired_width(420.0),
+                            );
+                            if ui.small_button(strings::CUSTOM_PATHS_REMOVE).clicked() {
+                                remove_root = Some(index);
+                            }
+                        });
+                    }
+                    if let Some(index) = remove_root {
+                        action = Some(SettingsAction::RemoveLibraryRoot(index));
+                    }
+                    if self.settings_form.library_roots.is_empty() {
+                        ui.weak(strings::SETTINGS_LIBRARY_ROOTS_EMPTY);
+                    }
+                    if ui.button(strings::SETTINGS_LIBRARY_ROOTS_ADD).clicked() {
+                        action = Some(SettingsAction::AddLibraryRoot);
+                    }
+
                     ui.add_space(4.0);
                     let can_save = !busy && !settings_locked;
                     if ui.add_enabled(can_save, theme::primary_button(ui, strings::SETTINGS_SAVE)).clicked() {
@@ -166,6 +194,9 @@ impl KeepsakeApp {
                             ui.label(egui::RichText::new(game.title.as_str()).color(theme::CREAM).strong());
                             ui.label(egui::RichText::new(game.app_name.as_str()).color(theme::MUTED));
                             ui.label(egui::RichText::new(format::platform_label(game.platform.as_deref())).color(theme::CRT));
+                            if game.discovered {
+                                ui.label(egui::RichText::new(strings::MANUAL_DISCOVERED_TAG).color(theme::ROSE_BRIGHT));
+                            }
                             if let Some(install) = &game.install_path {
                                 ui.label(egui::RichText::new(install.as_str()).color(theme::CRT));
                             }
@@ -206,6 +237,12 @@ impl KeepsakeApp {
             Some(SettingsAction::RemoveRestorePath(index)) => {
                 if index < self.settings_form.restore_paths.len() {
                     self.settings_form.restore_paths.remove(index);
+                }
+            }
+            Some(SettingsAction::AddLibraryRoot) => self.settings_form.library_roots.push(String::new()),
+            Some(SettingsAction::RemoveLibraryRoot(index)) => {
+                if index < self.settings_form.library_roots.len() {
+                    self.settings_form.library_roots.remove(index);
                 }
             }
             Some(SettingsAction::AddManual) => self.manual_form = Some(ManualForm::blank()),

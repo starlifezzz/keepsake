@@ -31,6 +31,10 @@ pub struct ManualGame {
     pub platform: Option<String>,
     #[serde(default)]
     pub wine_prefix: Option<String>,
+    /// Found by scanning a game library folder; rescans refresh or remove it
+    /// until the user edits it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub discovered: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -131,6 +135,7 @@ pub fn add_manual(env: &HostEnv, mut game: ManualGame) -> Result<ManualGame> {
     if game.title.is_empty() {
         bail!("the game title cannot be empty");
     }
+    game.discovered = false;
     let mut games = load_manual(env)?;
     game.app_name = app_name_for(&game.title, &games);
     games.push(game.clone());
@@ -139,12 +144,14 @@ pub fn add_manual(env: &HostEnv, mut game: ManualGame) -> Result<ManualGame> {
 }
 
 /// Replaces an existing manual game (matched by `app_name`); the app name is
-/// never changed.
+/// never changed. An edited auto-discovered game becomes a regular manual
+/// game that later library scans no longer touch.
 pub fn update_manual(env: &HostEnv, mut game: ManualGame) -> Result<()> {
     game.title = game.title.trim().to_string();
     if game.title.is_empty() {
         bail!("the game title cannot be empty");
     }
+    game.discovered = false;
     let mut games = load_manual(env)?;
     let Some(existing) = games.iter_mut().find(|existing| existing.app_name == game.app_name) else {
         bail!("no manual game named {}", game.app_name);

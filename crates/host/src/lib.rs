@@ -1,6 +1,7 @@
 //! Desktop host services for the Keepsake save backup engine.
 
 pub mod detail;
+pub mod discover;
 pub mod host;
 pub mod library;
 pub mod manifest;

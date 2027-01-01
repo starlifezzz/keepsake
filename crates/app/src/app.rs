@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use eframe::egui;
 use keepsake_host::detail::{self, GameRootsSummary};
+use keepsake_host::discover;
 use keepsake_host::library::{self, ManualGame};
 use keepsake_host::manifest::{ManifestRefreshOutcome, ManifestStatus, RefreshState};
 use keepsake_host::settings;
@@ -68,10 +69,11 @@ pub struct SettingsForm {
     pub max_mb: String,
     pub compress_backups: bool,
     pub restore_paths: Vec<String>,
+    pub library_roots: Vec<String>,
 }
 
 impl SettingsForm {
-    pub fn from_settings(settings: &SavesSettings) -> Self {
+    pub fn from_settings(settings: &SavesSettings, library_roots: &[String]) -> Self {
         Self {
             backup_path: settings.backup_path.clone(),
             mode_off: settings.mode == "off",
@@ -79,6 +81,7 @@ impl SettingsForm {
             max_mb: (settings.max_backup_bytes / (1024 * 1024)).to_string(),
             compress_backups: settings.compress_backups,
             restore_paths: settings.restore_paths.clone(),
+            library_roots: library_roots.to_vec(),
         }
     }
 }
@@ -151,6 +154,7 @@ impl ManualForm {
             executable: normalize_optional(&self.executable),
             platform: normalize_optional(&self.platform),
             wine_prefix: normalize_optional(&self.wine_prefix),
+            discovered: false,
         }
     }
 }
@@ -174,7 +178,7 @@ pub enum RestoreDialog {
 pub enum BgMsg {
     Games(Result<Vec<SavesGame>, String>),
     ManualList(Result<Vec<ManualGame>, String>),
-    SettingsLoaded { result: Result<SavesSettings, String>, reset_form: bool },
+    SettingsLoaded { result: Result<(SavesSettings, Vec<String>), String>, reset_form: bool },
     Detail { key: String, roots: GameRootsSummary, scan: Vec<ScannedFile>, backups: Vec<BackupEntry>, undo: Option<UndoRecord> },
     Plan { key: String, backup_id: String, result: Result<(RestorePlan, bool), String> },
     BackupDone { key: String, title: String, result: SavesBackupResult },
@@ -192,6 +196,15 @@ pub enum BgMsg {
 
 pub fn game_key_of(game: &SavesGame) -> String {
     game_key(&game.runner, &game.app_name)
+}
+
+impl KeepsakeApp {
+    /// Source label shown for a game: auto-discovered games read `目录`.
+    pub fn game_source_label(&self, game: &SavesGame) -> String {
+        let discovered =
+            game.runner == "manual" && self.manual_games.iter().any(|entry| entry.app_name == game.app_name && entry.discovered);
+        format::source_label_for(&game.runner, discovered)
+    }
 }
 
 pub fn custom_rows_from_settings(settings: &SavesSettings, game: &SavesGame) -> Vec<CustomRow> {
@@ -274,9 +287,13 @@ impl KeepsakeApp {
     pub fn new(cc: &eframe::CreationContext<'_>, host: Arc<KeepsakeHost>) -> Self {
         theme::apply(&cc.egui_ctx);
         let (tx, rx) = mpsc::channel();
-        let (settings, settings_error) = match settings::load(host.env()) {
-            Ok(settings) => (settings, None),
-            Err(error) => (settings::default_settings(), Some(format!("{error:#}"))),
+        let loaded = settings::load(host.env()).and_then(|settings| {
+            let roots = discover::load_roots(host.env())?;
+            Ok((settings, roots))
+        });
+        let (settings, library_roots, settings_error) = match loaded {
+            Ok((settings, roots)) => (settings, roots, None),
+            Err(error) => (settings::default_settings(), Vec::new(), Some(format!("{error:#}"))),
         };
         let (manual_games, manual_error) = match library::load_manual(host.env()) {
             Ok(games) => (games, None),
@@ -288,7 +305,7 @@ impl KeepsakeApp {
             tx,
             rx,
             tab: Tab::Games,
-            settings_form: SettingsForm::from_settings(&settings),
+            settings_form: SettingsForm::from_settings(&settings, &library_roots),
             settings,
             settings_error,
             manual_games,
@@ -349,7 +366,7 @@ impl KeepsakeApp {
         self.games_loading = true;
         let host = self.host.clone();
         self.spawn_task(ctx, move || {
-            let result = library::list_games(host.env()).map_err(|error| format!("{error:#}"));
+            let result = host.list_games().map_err(|error| format!("{error:#}"));
             BgMsg::Games(result)
         });
     }
@@ -365,7 +382,12 @@ impl KeepsakeApp {
     pub fn spawn_settings_reload(&mut self, ctx: &egui::Context, reset_form: bool) {
         let host = self.host.clone();
         self.spawn_task(ctx, move || {
-            let result = settings::load(host.env()).map_err(|error| format!("{error:#}"));
+            let result = settings::load(host.env())
+                .and_then(|settings| {
+                    let roots = discover::load_roots(host.env())?;
+                    Ok((settings, roots))
+                })
+                .map_err(|error| format!("{error:#}"));
             BgMsg::SettingsLoaded { result, reset_form }
         });
     }
@@ -578,21 +600,26 @@ impl KeepsakeApp {
         let form = self.settings_form.clone();
         let restore_paths: Vec<String> =
             form.restore_paths.iter().map(|path| path.trim().to_string()).filter(|path| !path.is_empty()).collect();
+        let library_roots = form.library_roots.clone();
         let host = self.host.clone();
         self.busy = Some(strings::SETTINGS_SAVING);
         self.status = None;
         self.spawn_task(ctx, move || {
             let env = host.env().clone();
-            let result = settings::update(&env, move |settings| {
-                settings.backup_path = form.backup_path.trim().to_string();
-                settings.mode = if form.mode_off { "off".to_string() } else { "manual".to_string() };
-                settings.keep_backups = keep;
-                settings.max_backup_bytes = max_bytes;
-                settings.compress_backups = form.compress_backups;
-                settings.restore_paths = restore_paths;
-                Ok(())
-            })
-            .map_err(|error| format!("{error:#}"));
+            let result = discover::save_roots(&env, &library_roots)
+                .and_then(|_| {
+                    settings::update(&env, move |settings| {
+                        settings.backup_path = form.backup_path.trim().to_string();
+                        settings.mode = if form.mode_off { "off".to_string() } else { "manual".to_string() };
+                        settings.keep_backups = keep;
+                        settings.max_backup_bytes = max_bytes;
+                        settings.compress_backups = form.compress_backups;
+                        settings.restore_paths = restore_paths;
+                        Ok(())
+                    })
+                })
+                .map(|_| ())
+                .map_err(|error| format!("{error:#}"));
             BgMsg::SettingsSaved(result)
         });
     }
@@ -658,6 +685,8 @@ impl KeepsakeApp {
                             self.detail = None;
                             self.custom_rows.clear();
                         }
+                        // Listing games may have added or removed discovered entries.
+                        self.spawn_manual_list(ctx);
                     }
                     Err(error) => {
                         self.games_error = Some(error.clone());
@@ -676,11 +705,11 @@ impl KeepsakeApp {
                 }
             },
             BgMsg::SettingsLoaded { result, reset_form } => match result {
-                Ok(settings) => {
+                Ok((settings, library_roots)) => {
                     self.settings = settings;
                     self.settings_error = None;
                     if reset_form {
-                        self.settings_form = SettingsForm::from_settings(&self.settings);
+                        self.settings_form = SettingsForm::from_settings(&self.settings, &library_roots);
                     }
                 }
                 Err(error) => {
@@ -796,6 +825,8 @@ impl KeepsakeApp {
                     Ok(()) => {
                         self.set_info(strings::SETTINGS_SAVED);
                         self.spawn_settings_reload(ctx, true);
+                        self.spawn_games(ctx);
+                        self.spawn_manual_list(ctx);
                     }
                     Err(error) => self.set_error(format!("{}：{error}", strings::SETTINGS_SAVE_FAILED)),
                 }

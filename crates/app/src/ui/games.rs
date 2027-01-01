@@ -59,7 +59,7 @@ impl KeepsakeApp {
                     let text = format!(
                         "{}\n{} · {} {}",
                         game.title,
-                        format::source_label(&game.runner),
+                        self.game_source_label(game),
                         strings::LAST_BACKUP,
                         format::format_time(&last)
                     );
@@ -94,7 +94,7 @@ impl KeepsakeApp {
 
         ui.label(theme::title(ui.ctx(), game.title.as_str()));
         ui.horizontal(|ui| {
-            ui.label(format::source_label(&game.runner));
+            ui.label(self.game_source_label(&game));
             let id_text = format!("{}:{}", game.runner, game.app_name);
             ui.monospace(id_text.as_str());
             if ui.small_button(strings::COPY).clicked() {

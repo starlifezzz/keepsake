@@ -94,6 +94,16 @@ pub fn source_label(runner: &str) -> String {
     }
 }
 
+/// A game's source label; a game found by scanning library folders shows
+/// `目录` instead of `手动`.
+pub fn source_label_for(runner: &str, discovered: bool) -> String {
+    if runner == "manual" && discovered {
+        strings::SOURCE_LIBRARY.into()
+    } else {
+        source_label(runner)
+    }
+}
+
 /// A restore failure as shown to the user.
 pub fn restore_error_message(error: &RestoreError) -> String {
     match error {
@@ -233,6 +243,9 @@ mod tests {
         assert_eq!(source_label("steam"), "Steam");
         assert_eq!(source_label("manual"), "手动");
         assert_eq!(source_label("other"), "other");
+        assert_eq!(source_label_for("manual", true), "目录");
+        assert_eq!(source_label_for("manual", false), "手动");
+        assert_eq!(source_label_for("steam", true), "Steam");
     }
 
     #[test]
