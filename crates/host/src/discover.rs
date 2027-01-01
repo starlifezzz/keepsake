@@ -1020,7 +1020,15 @@ mod tests {
 
         // Clearing the folders removes every discovered game.
         save_roots(&env, &[]).unwrap();
-        let changed = refresh_library_games(&env, || panic!("manifest must not be read without folders")).unwrap();
+        let changed = refresh_library_games(&env, || {
+            if cfg!(windows) {
+                // Windows reads its uninstall registry even without library folders.
+                None
+            } else {
+                panic!("manifest must not be read without folders")
+            }
+        })
+        .unwrap();
         assert_eq!(changed, 1);
         assert!(library::load_manual(&env).unwrap().is_empty());
     }
