@@ -976,16 +976,12 @@ mod tests {
         fs::set_permissions(path, perms).unwrap();
     }
 
-    #[cfg(not(unix))]
-    fn make_executable(_path: &Path) {}
-
     #[test]
     fn scans_library_root_merges_discovered_games_and_removes_stale_ones() {
         let (dir, env) = env();
         let root = dir.path().join("library");
         write_file(&root.join("My Game").join("MyGame.exe"), b"MZ");
-        let native = write_file(&root.join("Linux Quest").join("linuxquest"), b"#!/bin/sh\n");
-        make_executable(&native);
+        write_file(&root.join("Second Game").join("SecondGame.exe"), b"MZ");
         write_file(&root.join("Not A Game").join("readme.txt"), b"hello");
         write_file(&root.join(".hidden").join("Hidden.exe"), b"MZ");
 
@@ -1004,9 +1000,9 @@ mod tests {
         assert_eq!(my_game.install_path.as_deref(), Some(root.join("My Game").to_string_lossy().as_ref()));
         assert_eq!(my_game.platform.as_deref(), Some("windows"));
         assert_eq!(my_game.executable.as_deref(), Some(root.join("My Game").join("MyGame.exe").to_string_lossy().as_ref()));
-        let quest = games.iter().find(|game| game.title == "Linux Quest").unwrap();
-        assert_eq!(quest.platform.as_deref(), Some("linux"));
-        assert_eq!(quest.install_path.as_deref(), Some(root.join("Linux Quest").to_string_lossy().as_ref()));
+        let second = games.iter().find(|game| game.title == "Second Game").unwrap();
+        assert_eq!(second.platform.as_deref(), Some("windows"));
+        assert_eq!(second.install_path.as_deref(), Some(root.join("Second Game").to_string_lossy().as_ref()));
         assert!(games.iter().all(|game| game.title != "Not A Game" && game.title != "Hidden"));
 
         // A second scan with the same folders changes nothing.
@@ -1015,7 +1011,7 @@ mod tests {
         assert_eq!(library::load_manual(&env).unwrap().len(), 2);
 
         // A removed folder disappears from the manual list.
-        fs::remove_dir_all(root.join("Linux Quest")).unwrap();
+        fs::remove_dir_all(root.join("Second Game")).unwrap();
         let changed = refresh_library_games(&env, || Some(Arc::new(manifest.clone()))).unwrap();
         assert_eq!(changed, 1);
         let games = library::load_manual(&env).unwrap();
@@ -1027,6 +1023,22 @@ mod tests {
         let changed = refresh_library_games(&env, || panic!("manifest must not be read without folders")).unwrap();
         assert_eq!(changed, 1);
         assert!(library::load_manual(&env).unwrap().is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn native_linux_executables_are_discovered_in_library_folders() {
+        let (dir, env) = env();
+        let root = dir.path().join("library");
+        let native = write_file(&root.join("Linux Quest").join("linuxquest"), b"#!/bin/sh\n");
+        make_executable(&native);
+        save_roots(&env, &[root.to_string_lossy().into_owned()]).unwrap();
+
+        let found = scan(&env, None);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].title, "Linux Quest");
+        assert_eq!(found[0].platform.as_deref(), Some("linux"));
+        assert_eq!(found[0].executable.as_deref(), Some(native.to_string_lossy().as_ref()));
     }
 
     #[test]
@@ -1129,7 +1141,8 @@ mod tests {
         let games = dir.path().join("home").join("Games");
         fs::create_dir_all(&games).unwrap();
         let stored = save_roots(&env, &[" ~/Games ".into(), games.to_string_lossy().into_owned(), "".into()]).unwrap();
-        assert_eq!(stored, vec![games.to_string_lossy().into_owned()]);
+        assert_eq!(stored.len(), 1, "{stored:?}");
+        assert!(paths_same(Path::new(&stored[0]), &games), "{}", stored[0]);
         assert_eq!(load_roots(&env).unwrap(), stored);
 
         let error = save_roots(&env, &[dir.path().join("missing").to_string_lossy().into_owned()]).unwrap_err().to_string();
