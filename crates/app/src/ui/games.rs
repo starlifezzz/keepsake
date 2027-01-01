@@ -8,6 +8,7 @@ use keepsake_saves::engine::restore::undo::UndoRecord;
 use crate::app::{game_key_of, CustomRow, DeleteDialog, GameDetail, KeepsakeApp, RenameDialog, UndoDialog, ROOT_OPTIONS};
 use crate::format;
 use crate::ui::strings;
+use crate::ui::theme;
 
 enum DetailAction {
     Backup,
@@ -23,7 +24,7 @@ enum DetailAction {
 impl KeepsakeApp {
     pub fn render_games_tab(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let mut select: Option<SavesGame> = None;
-        egui::Panel::left("games_list").resizable(true).default_size(280.0).min_size(200.0).show(ui, |ui| {
+        egui::Panel::left("games_list").frame(theme::side_frame()).resizable(true).default_size(280.0).min_size(200.0).show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(strings::SEARCH_LABEL);
                 ui.add(egui::TextEdit::singleline(&mut self.search).hint_text(strings::SEARCH_HINT).desired_width(140.0));
@@ -91,7 +92,7 @@ impl KeepsakeApp {
         let mut action: Option<DetailAction> = None;
         let mut remove_row: Option<usize> = None;
 
-        ui.heading(game.title.as_str());
+        ui.label(theme::title(ui.ctx(), game.title.as_str()));
         ui.horizontal(|ui| {
             ui.label(format::source_label(&game.runner));
             let id_text = format!("{}:{}", game.runner, game.app_name);
@@ -103,7 +104,7 @@ impl KeepsakeApp {
         });
         let last_backup = self.settings.last_backup_for(&game.runner, &game.app_name).map(|entry| entry.at.clone()).unwrap_or_default();
         ui.horizontal(|ui| {
-            if ui.add_enabled(!busy, egui::Button::new(strings::BACKUP_NOW)).clicked() {
+            if ui.add_enabled(!busy, theme::primary_button(ui, strings::BACKUP_NOW)).clicked() {
                 action = Some(DetailAction::Backup);
             }
             if ui.button(strings::REFRESH).clicked() {
@@ -248,10 +249,10 @@ impl KeepsakeApp {
                     return;
                 }
                 for entry in &detail.backups {
-                    egui::Frame::group(ui.style()).show(ui, |ui| {
+                    theme::card().show(ui, |ui| {
                         ui.horizontal_wrapped(|ui| {
-                            ui.strong(format::format_time(&entry.when));
-                            ui.label(format::mode_label(&entry.mode));
+                            ui.label(egui::RichText::new(format::format_time(&entry.when)).color(theme::CREAM).strong());
+                            ui.label(egui::RichText::new(format::mode_label(&entry.mode)).color(theme::MUTED));
                             if entry.locked {
                                 ui.label(strings::BACKUP_LOCKED);
                             }

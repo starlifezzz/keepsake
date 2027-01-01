@@ -20,6 +20,7 @@ use keepsake_saves::engine::scan::ScannedFile;
 
 use crate::format;
 use crate::ui::strings;
+use crate::ui::theme;
 
 pub const ROOT_OPTIONS: [&str; 5] = ["prefix", "install", "userdata", "home", "absolute"];
 
@@ -271,6 +272,7 @@ pub struct KeepsakeApp {
 
 impl KeepsakeApp {
     pub fn new(cc: &eframe::CreationContext<'_>, host: Arc<KeepsakeHost>) -> Self {
+        theme::apply(&cc.egui_ctx);
         let (tx, rx) = mpsc::channel();
         let (settings, settings_error) = match settings::load(host.env()) {
             Ok(settings) => (settings, None),
@@ -857,5 +859,6 @@ impl eframe::App for KeepsakeApp {
             Tab::Settings => self.render_settings_tab(ui, &ctx),
         });
         self.render_dialogs(&ctx);
+        theme::crt_overlay(&ctx);
     }
 }

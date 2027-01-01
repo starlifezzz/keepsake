@@ -7,6 +7,7 @@ use keepsake_saves::engine::restore::RestoreStatus;
 use crate::app::{KeepsakeApp, RestoreDialog};
 use crate::format;
 use crate::ui::strings;
+use crate::ui::theme;
 
 impl KeepsakeApp {
     pub fn render_dialogs(&mut self, ctx: &egui::Context) {
@@ -131,7 +132,7 @@ impl KeepsakeApp {
                             cancel = true;
                         }
                         let can_confirm = !busy && plan.has_selection();
-                        if ui.add_enabled(can_confirm, egui::Button::new(strings::RESTORE_CONFIRM)).clicked() {
+                        if ui.add_enabled(can_confirm, theme::primary_button(ui, strings::RESTORE_CONFIRM)).clicked() {
                             confirm = true;
                         }
                     });
@@ -201,7 +202,7 @@ impl KeepsakeApp {
                 if ui.button(strings::DIALOG_CANCEL).clicked() {
                     cancel = true;
                 }
-                if ui.add_enabled(!busy, egui::Button::new(strings::RENAME_DIALOG_SAVE)).clicked() {
+                if ui.add_enabled(!busy, theme::primary_button(ui, strings::RENAME_DIALOG_SAVE)).clicked() {
                     save = true;
                 }
             });
@@ -232,7 +233,7 @@ impl KeepsakeApp {
                 if ui.button(strings::DIALOG_CANCEL).clicked() {
                     cancel = true;
                 }
-                if ui.add_enabled(!busy, egui::Button::new(strings::BACKUP_ACTION_DELETE)).clicked() {
+                if ui.add_enabled(!busy, theme::danger_button(strings::BACKUP_ACTION_DELETE)).clicked() {
                     confirm = true;
                 }
             });
@@ -262,7 +263,7 @@ impl KeepsakeApp {
                 if ui.button(strings::DIALOG_CANCEL).clicked() {
                     cancel = true;
                 }
-                if ui.add_enabled(!busy, egui::Button::new(strings::UNDO_CONFIRM)).clicked() {
+                if ui.add_enabled(!busy, theme::primary_button(ui, strings::UNDO_CONFIRM)).clicked() {
                     confirm = true;
                 }
             });
@@ -323,7 +324,7 @@ impl KeepsakeApp {
                 if ui.button(strings::MANUAL_CANCEL).clicked() {
                     cancel = true;
                 }
-                if ui.add_enabled(!busy, egui::Button::new(strings::MANUAL_SAVE)).clicked() {
+                if ui.add_enabled(!busy, theme::primary_button(ui, strings::MANUAL_SAVE)).clicked() {
                     save = true;
                 }
             });
@@ -360,7 +361,7 @@ impl KeepsakeApp {
                 if ui.button(strings::DIALOG_CANCEL).clicked() {
                     cancel = true;
                 }
-                if ui.add_enabled(!busy, egui::Button::new(strings::MANUAL_DELETE)).clicked() {
+                if ui.add_enabled(!busy, theme::danger_button(strings::MANUAL_DELETE)).clicked() {
                     confirm = true;
                 }
             });

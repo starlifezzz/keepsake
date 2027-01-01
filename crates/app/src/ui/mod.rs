@@ -2,6 +2,7 @@ pub mod dialogs;
 pub mod games;
 pub mod settings;
 pub mod strings;
+pub mod theme;
 
 use eframe::egui;
 
@@ -13,7 +14,7 @@ impl KeepsakeApp {
             return;
         }
         let mut reload = false;
-        egui::Panel::top("error_banners").show(ui, |ui| {
+        egui::Panel::top("error_banners").frame(theme::bar_frame()).show(ui, |ui| {
             ui.add_space(4.0);
             let color = ui.visuals().error_fg_color;
             if let Some(error) = &self.settings_error {
@@ -35,10 +36,10 @@ impl KeepsakeApp {
     }
 
     pub fn render_top_panel(&mut self, ui: &mut egui::Ui) {
-        egui::Panel::top("top_bar").show(ui, |ui| {
+        egui::Panel::top("top_bar").frame(theme::bar_frame()).show(ui, |ui| {
             ui.add_space(2.0);
             ui.horizontal(|ui| {
-                ui.heading(strings::WINDOW_TITLE);
+                ui.label(theme::app_title(ui.ctx(), strings::WINDOW_TITLE));
                 ui.separator();
                 if ui.selectable_label(self.tab == Tab::Games, strings::TAB_GAMES).clicked() {
                     self.tab = Tab::Games;
@@ -68,7 +69,7 @@ impl KeepsakeApp {
     pub fn render_status(&mut self, ui: &mut egui::Ui) {
         let Some(status) = self.status.clone() else { return };
         let mut dismiss = false;
-        egui::Panel::bottom("status_bar").show(ui, |ui| {
+        egui::Panel::bottom("status_bar").frame(theme::bar_frame()).show(ui, |ui| {
             ui.horizontal(|ui| {
                 let color = match status.kind {
                     StatusKind::Info => ui.visuals().text_color(),
