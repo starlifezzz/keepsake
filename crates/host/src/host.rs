@@ -135,7 +135,7 @@ impl SavesHost for KeepsakeHost {
             }
         }
         for (path, count) in counted {
-            if count >= 2 && !out.iter().any(|existing| *existing == path) {
+            if count >= 2 && !out.contains(&path) {
                 out.push(path);
             }
         }
@@ -240,6 +240,7 @@ mod tests {
                 executable: Some("demo.exe".into()),
                 platform: Some("windows".into()),
                 wine_prefix: Some(prefix.to_string_lossy().into_owned()),
+                ..Default::default()
             },
         )
         .unwrap();

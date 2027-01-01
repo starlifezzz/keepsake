@@ -23,9 +23,7 @@ pub fn settings_path(env: &HostEnv) -> PathBuf {
 /// The settings used when no file exists yet: the engine defaults with manual
 /// backups selected.
 pub fn default_settings() -> SavesSettings {
-    let mut settings = SavesSettings::default();
-    settings.mode = "manual".into();
-    settings
+    SavesSettings { mode: "manual".into(), ..Default::default() }
 }
 
 /// Reads `settings.json`. A missing file gives [`default_settings`]; unreadable

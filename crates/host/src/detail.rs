@@ -80,7 +80,6 @@ mod tests {
     use crate::paths::HostEnv;
     use crate::KeepsakeHost;
     use keepsake_saves::config::{SavesPath, SavesSettings};
-    use keepsake_saves::host::SavesHost;
 
     #[test]
     fn scan_preview_lists_configured_files_and_roots_follow_the_manual_game() {
