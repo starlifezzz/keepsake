@@ -14,7 +14,15 @@ pub fn parse_manifest(text: &str) -> Result<Manifest, ManifestError> {
     if text.trim().is_empty() {
         return Err(ManifestError::new("manifest is empty"));
     }
-    let options = serde_saphyr::options! { duplicate_keys: serde_saphyr::DuplicateKeyPolicy::LastWins };
+    // The full upstream manifest is far larger than serde-saphyr's default
+    // limits (measured 2027-01-01: ~1.9M nodes, ~2.6M events for 53k games).
+    let options = serde_saphyr::options! {
+        duplicate_keys: serde_saphyr::DuplicateKeyPolicy::LastWins,
+        budget: serde_saphyr::budget! {
+            max_nodes: 10_000_000,
+            max_events: 20_000_000,
+        },
+    };
     let raw = serde_saphyr::from_str_with_options::<BTreeMap<String, Option<RawGameEntry>>>(text, options)
         .map_err(|e| ManifestError::new(format!("invalid manifest YAML: {e}")))?;
 
@@ -354,6 +362,17 @@ mod tests {
         assert_eq!(saves, vec!["<home>/test/config-and-save", "<home>/test/default", "<winLocalAppData>/test/saves",]);
         let registry: Vec<&str> = entry.save_registry().map(|(path, _)| path).collect();
         assert_eq!(registry, vec!["HKEY_CURRENT_USER/Software/Test"]);
+    }
+
+    #[test]
+    fn parses_manifest_beyond_default_node_budget() {
+        // More nodes than serde-saphyr's default 250k budget allows.
+        let mut yaml = String::from("\"Big Game\":\n  files:\n");
+        for index in 0..126_000 {
+            yaml.push_str(&format!("    f{index}:\n"));
+        }
+        let manifest = parse_manifest(&yaml).unwrap();
+        assert_eq!(manifest.get("Big Game").unwrap().files.len(), 126_000);
     }
 
     #[test]
