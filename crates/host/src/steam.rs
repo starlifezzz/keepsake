@@ -168,6 +168,12 @@ mod tests {
         fs::write(path, text).unwrap();
     }
 
+    /// A filesystem path escaped for a quoted VDF string (backslashes and
+    /// quotes), matching what real `libraryfolders.vdf` files contain.
+    fn vdf_path(path: &Path) -> String {
+        path.to_string_lossy().replace('\\', "\\\\").replace('"', "\\\"")
+    }
+
     fn app_manifest(dir: &Path, id: &str, name: &str, installdir: &str) {
         let text =
             format!("\"AppState\"\n{{\n\t\"appid\"\t\t\"{id}\"\n\t\"name\"\t\t\"{name}\"\n\t\"installdir\"\t\t\"{installdir}\"\n}}\n");
@@ -190,9 +196,9 @@ mod tests {
         let (_dir, env, steam, lib2) = setup();
         let vdf = format!(
             "\"libraryfolders\"\n{{\n\t\"0\"\n\t{{\n\t\t\"path\"\t\t\"{}\"\n\t}}\n\t\"1\"\n\t{{\n\t\t\"path\"\t\t\"{}\"\n\t}}\n\t\"2\"\n\t{{\n\t\t\"path\"\t\t\"{}\"\n\t}}\n}}\n",
-            steam.display(),
-            lib2.display(),
-            lib2.display()
+            vdf_path(&steam),
+            vdf_path(&lib2),
+            vdf_path(&lib2)
         );
         write(&steam.join("steamapps").join("libraryfolders.vdf"), &vdf);
         let roots = library_roots(&env);
@@ -202,7 +208,7 @@ mod tests {
     #[test]
     fn old_libraryfolders_format_is_read() {
         let (_dir, env, steam, lib2) = setup();
-        let vdf = format!("\"LibraryFolders\"\n{{\n\t\"0\"\t\t\"{}\"\n\t\"1\"\t\t\"{}\"\n}}\n", steam.display(), lib2.display());
+        let vdf = format!("\"LibraryFolders\"\n{{\n\t\"0\"\t\t\"{}\"\n\t\"1\"\t\t\"{}\"\n}}\n", vdf_path(&steam), vdf_path(&lib2));
         write(&steam.join("steamapps").join("libraryfolders.vdf"), &vdf);
         assert_eq!(library_roots(&env), vec![steam, lib2]);
     }
@@ -233,8 +239,8 @@ mod tests {
 
         let vdf = format!(
             "\"libraryfolders\"\n{{\n\t\"0\"\n\t{{\n\t\t\"path\"\t\t\"{}\"\n\t}}\n\t\"1\"\n\t{{\n\t\t\"path\"\t\t\"{}\"\n\t}}\n}}\n",
-            steam.display(),
-            lib2.display()
+            vdf_path(&steam),
+            vdf_path(&lib2)
         );
         write(&steam.join("steamapps").join("libraryfolders.vdf"), &vdf);
 
@@ -253,8 +259,8 @@ mod tests {
         app_manifest(&steam, "10", "Game One", "Game One");
         let vdf = format!(
             "\"libraryfolders\"\n{{\n\t\"0\"\n\t{{\n\t\t\"path\"\t\t\"{}\"\n\t}}\n\t\"1\"\n\t{{\n\t\t\"path\"\t\t\"{}\"\n\t}}\n}}\n",
-            steam.display(),
-            lib2.display()
+            vdf_path(&steam),
+            vdf_path(&lib2)
         );
         write(&steam.join("steamapps").join("libraryfolders.vdf"), &vdf);
 

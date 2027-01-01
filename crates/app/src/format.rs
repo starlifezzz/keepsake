@@ -257,6 +257,7 @@ mod tests {
         assert_eq!(validate_path_entry("absolute", ""), Err(PathError::EmptyAbsolute));
         assert_eq!(validate_path_entry("absolute", "relative/path"), Err(PathError::NotAbsolute));
         assert_eq!(validate_path_entry("absolute", "~/saves"), Ok(()));
-        assert_eq!(validate_path_entry("absolute", "/tmp/saves"), Ok(()));
+        let absolute = std::env::temp_dir().join("saves");
+        assert_eq!(validate_path_entry("absolute", &absolute.to_string_lossy()), Ok(()));
     }
 }
