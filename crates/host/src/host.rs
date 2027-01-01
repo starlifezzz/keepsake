@@ -277,7 +277,7 @@ mod tests {
         let shared_list = host.shared_wine_prefixes(&home);
         assert_eq!(shared_list.len(), 2, "{shared_list:?}");
         assert_eq!(shared_list[1], shared);
-        assert!(!shared_list.iter().any(|path| *path == once));
+        assert!(!shared_list.contains(&once));
     }
 
     #[cfg(not(windows))]

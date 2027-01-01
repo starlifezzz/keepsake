@@ -218,8 +218,7 @@ mod tests {
         let (_dir, env) = env();
         let path = settings_path(&env);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
-        let mut settings = SavesSettings::default();
-        settings.mode = "manual".into();
+        let mut settings = SavesSettings { mode: "manual".into(), ..Default::default() };
         settings.extra.insert("customTop".into(), serde_json::json!({"a": 1}));
         settings.game_paths.insert(
             "steam:10".into(),
