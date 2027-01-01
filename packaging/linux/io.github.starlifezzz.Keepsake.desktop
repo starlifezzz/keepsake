@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Keepsake
+Name[zh_CN]=Keepsake 存档备份
+Comment=Back up and restore game saves
+Comment[zh_CN]=备份与恢复游戏存档
+Exec=keepsake
+Icon=io.github.starlifezzz.Keepsake
+Terminal=false
+Categories=Utility;
+StartupWMClass=keepsake

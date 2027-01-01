@@ -1,0 +1,52 @@
+name: Build AppImage
+
+# Builds the release AppImage on pushes to main and on manual dispatch.
+# Only the artifact is kept: nothing is tagged or published.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: appimage-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  appimage:
+    name: AppImage (x86_64, ${{ github.ref_name }})
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: System packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libx11-dev libxcursor-dev libxi-dev libxrandr-dev \
+            libxinerama-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libwayland-dev libxcb1-dev libxcb-render0-dev libxcb-shape0-dev \
+            libxcb-xfixes0-dev libegl1-mesa-dev libgl1-mesa-dev libudev-dev \
+            patchelf zsync
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build
+        run: cargo build --release -p keepsake
+      - name: appimagetool
+        run: |
+          sudo curl -fsSL --retry 5 --retry-delay 3 -o /usr/local/bin/appimagetool \
+            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          sudo chmod +x /usr/local/bin/appimagetool
+      - name: Package
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: scripts/appimage.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Keepsake-${{ github.ref_name }}-AppImage
+          path: |
+            dist/Keepsake-x86_64.AppImage
+            dist/Keepsake-x86_64.AppImage.zsync
+          if-no-files-found: error

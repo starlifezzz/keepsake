@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/saves"]
+members = ["crates/saves", "crates/host", "crates/app"]
 
 [workspace.package]
 edition = "2021"
@@ -11,6 +11,10 @@ license-file = "LICENSE"
 [workspace.dependencies]
 anyhow = "1"
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
+dirs = "7"
+eframe = "0.38"
+egui = "0.38"
+env_logger = "0.11"
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 indexmap = { version = "2", features = ["serde"] }
 log = "0.4"
