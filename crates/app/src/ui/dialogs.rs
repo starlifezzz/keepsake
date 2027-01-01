@@ -25,7 +25,7 @@ impl KeepsakeApp {
         match dialog {
             RestoreDialog::Planning { key, game, entry } => {
                 let mut cancel = false;
-                egui::Modal::new(egui::Id::new("restore_planning")).show(ctx, |ui| {
+                egui::Modal::new(egui::Id::unique("restore_planning")).show(ctx, |ui| {
                     ui.set_width(360.0);
                     ui.heading(strings::RESTORE_PREVIEW_TITLE);
                     ui.horizontal(|ui| {
@@ -46,7 +46,7 @@ impl KeepsakeApp {
             RestoreDialog::Ready { key, game, mut plan, running } => {
                 let mut cancel = false;
                 let mut confirm = false;
-                egui::Modal::new(egui::Id::new("restore_preview")).show(ctx, |ui| {
+                egui::Modal::new(egui::Id::unique("restore_preview")).show(ctx, |ui| {
                     ui.set_width(640.0);
                     ui.heading(strings::RESTORE_PREVIEW_TITLE);
                     ui.horizontal(|ui| {
@@ -149,7 +149,7 @@ impl KeepsakeApp {
         let Some(outcome) = self.restore_result.as_ref() else { return };
         let outcome = outcome.clone();
         let mut close = false;
-        egui::Modal::new(egui::Id::new("restore_result")).show(ctx, |ui| {
+        egui::Modal::new(egui::Id::unique("restore_result")).show(ctx, |ui| {
             ui.set_width(480.0);
             ui.heading(strings::RESTORE_DONE);
             ui.label(strings::restore_written(outcome.written));
@@ -189,7 +189,7 @@ impl KeepsakeApp {
         let busy = self.busy.is_some();
         let mut save = false;
         let mut cancel = false;
-        egui::Modal::new(egui::Id::new("rename_dialog")).show(ctx, |ui| {
+        egui::Modal::new(egui::Id::unique("rename_dialog")).show(ctx, |ui| {
             ui.set_width(380.0);
             ui.heading(strings::RENAME_DIALOG_TITLE);
             let time = format::format_time(&dialog.entry.when);
@@ -220,7 +220,7 @@ impl KeepsakeApp {
         let busy = self.busy.is_some();
         let mut confirm = false;
         let mut cancel = false;
-        egui::Modal::new(egui::Id::new("delete_backup_dialog")).show(ctx, |ui| {
+        egui::Modal::new(egui::Id::unique("delete_backup_dialog")).show(ctx, |ui| {
             ui.set_width(380.0);
             ui.heading(strings::DELETE_DIALOG_TITLE);
             ui.label(strings::delete_backup_confirm(&format::format_time(&dialog.entry.when)));
@@ -252,7 +252,7 @@ impl KeepsakeApp {
         let time = format::format_time(&dialog.record.created_at);
         let mut confirm = false;
         let mut cancel = false;
-        egui::Modal::new(egui::Id::new("undo_dialog")).show(ctx, |ui| {
+        egui::Modal::new(egui::Id::unique("undo_dialog")).show(ctx, |ui| {
             ui.set_width(400.0);
             ui.heading(strings::UNDO_DIALOG_TITLE);
             ui.label(strings::undo_available(&time));
@@ -281,7 +281,7 @@ impl KeepsakeApp {
         let busy = self.busy.is_some();
         let mut save = false;
         let mut cancel = false;
-        egui::Modal::new(egui::Id::new("manual_game_form")).show(ctx, |ui| {
+        egui::Modal::new(egui::Id::unique("manual_game_form")).show(ctx, |ui| {
             ui.set_width(440.0);
             let title = if form.editing { strings::MANUAL_FORM_TITLE_EDIT } else { strings::MANUAL_FORM_TITLE_ADD };
             ui.heading(title);
@@ -350,7 +350,7 @@ impl KeepsakeApp {
         let title = game.title.clone();
         let mut confirm = false;
         let mut cancel = false;
-        egui::Modal::new(egui::Id::new("manual_delete_dialog")).show(ctx, |ui| {
+        egui::Modal::new(egui::Id::unique("manual_delete_dialog")).show(ctx, |ui| {
             ui.set_width(400.0);
             ui.heading(strings::MANUAL_DELETE_DIALOG_TITLE);
             ui.label(strings::delete_manual_confirm(&title));

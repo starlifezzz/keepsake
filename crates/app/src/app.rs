@@ -67,7 +67,6 @@ pub struct SettingsForm {
     pub max_mb: String,
     pub compress_backups: bool,
     pub restore_paths: Vec<String>,
-    pub new_restore_path: String,
 }
 
 impl SettingsForm {
@@ -79,7 +78,6 @@ impl SettingsForm {
             max_mb: (settings.max_backup_bytes / (1024 * 1024)).to_string(),
             compress_backups: settings.compress_backups,
             restore_paths: settings.restore_paths.clone(),
-            new_restore_path: String::new(),
         }
     }
 }
@@ -168,7 +166,7 @@ fn normalize_optional(value: &str) -> Option<String> {
 /// The restore preview dialog: planning, then the editable plan.
 pub enum RestoreDialog {
     Planning { key: String, game: SavesGame, entry: BackupEntry },
-    Ready { key: String, game: SavesGame, plan: RestorePlan, running: bool },
+    Ready { key: String, game: SavesGame, plan: Box<RestorePlan>, running: bool },
 }
 
 /// Message sent from a worker thread back to the UI loop.
@@ -447,7 +445,7 @@ impl KeepsakeApp {
         });
     }
 
-    pub fn start_restore(&mut self, ctx: &egui::Context, key: String, game: SavesGame, plan: RestorePlan) {
+    pub fn start_restore(&mut self, ctx: &egui::Context, key: String, game: SavesGame, plan: Box<RestorePlan>) {
         if self.busy.is_some() {
             return;
         }
@@ -704,7 +702,7 @@ impl KeepsakeApp {
                     match result {
                         Ok((plan, running)) => {
                             if let Some(RestoreDialog::Planning { key, game, .. }) = self.restore.take() {
-                                self.restore = Some(RestoreDialog::Ready { key, game, plan, running });
+                                self.restore = Some(RestoreDialog::Ready { key, game, plan: Box::new(plan), running });
                             }
                         }
                         Err(error) => {
