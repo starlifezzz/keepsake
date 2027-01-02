@@ -15,6 +15,7 @@ use keepsake_saves::engine::periodic::{periodic_backup, PeriodicBackups};
 use keepsake_saves::engine::roots;
 use keepsake_saves::engine::snapshot::{self, Snapshot};
 use keepsake_saves::engine::watch::SessionWatcher;
+use keepsake_saves::host::SavesHost;
 
 use crate::app::BgMsg;
 
