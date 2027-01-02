@@ -16,11 +16,14 @@ use keepsake_saves::engine::registry::WineRegistry;
 
 use crate::detail::{roots_summary, GameRootsSummary};
 use crate::discover;
+use crate::legendary;
 use crate::library::{self, ManualGame};
 use crate::manifest::{ManifestCache, ManifestRefreshOutcome, ManifestStatus};
 use crate::paths::HostEnv;
 use crate::settings;
 use crate::steam;
+#[cfg(windows)]
+use crate::windows_registry::WindowsRegistry;
 
 /// The desktop host: paths, settings, manual games, Steam detection and the
 /// manifest cache.
@@ -118,8 +121,8 @@ impl SavesHost for KeepsakeHost {
         Some(sideload_info(&manual))
     }
 
-    fn legendary_install_path(&self, _game: &SavesGame) -> Option<String> {
-        None
+    fn legendary_install_path(&self, game: &SavesGame) -> Option<String> {
+        legendary::install_path(&self.env, &game.runner, &game.app_name)
     }
 
     fn steam_data(&self, steam_app_id: &str) -> SteamData {
@@ -153,12 +156,12 @@ impl SavesHost for KeepsakeHost {
         out
     }
 
-    fn epic_save_path(&self, _app_name: &str) -> Option<String> {
-        None
+    fn epic_save_path(&self, app_name: &str) -> Option<String> {
+        legendary::save_path(&self.env, app_name)
     }
 
-    fn game_config_save_locations(&self, _app_name: &str, _home: &str) -> Vec<String> {
-        Vec::new()
+    fn game_config_save_locations(&self, app_name: &str, home: &str) -> Vec<String> {
+        legendary::game_config_save_locations(&self.env, app_name, home)
     }
 
     fn record_saves_backup(&self, record: &BackupRecord) -> Result<()> {
@@ -189,7 +192,7 @@ impl SavesHost for KeepsakeHost {
 
     #[cfg(windows)]
     fn registry_backend(&self, _game: &SavesGame) -> Option<Arc<dyn RegistryBackend>> {
-        None
+        Some(Arc::new(WindowsRegistry::new()))
     }
 
     fn save_manifest(&self) -> Option<Arc<Manifest>> {
@@ -319,6 +322,47 @@ mod tests {
         let path = dir.join("missing-prefix");
         fs::create_dir_all(&path).unwrap();
         path
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn registry_backend_uses_the_windows_registry() {
+        let (_dir, host) = host();
+        assert!(host.registry_backend(&steam_game()).is_some());
+    }
+
+    #[test]
+    fn legendary_and_heroic_metadata_are_read_through_the_host() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        let config = dir.path().join("config");
+        fs::create_dir_all(&home).unwrap();
+        let mut env = HostEnv::new(dir.path().join("data"), &home, None);
+        env.config_home = Some(config.clone());
+        let host = KeepsakeHost::new(env);
+
+        let heroic = config.join("heroic");
+        fs::create_dir_all(heroic.join("legendaryConfig").join("legendary")).unwrap();
+        fs::write(
+            heroic.join("legendaryConfig").join("legendary").join("installed.json"),
+            r#"{"EpicGame": {"app_name": "EpicGame", "install_path": "/games/EpicGame", "save_path": "/saves/EpicGame"}}"#,
+        )
+        .unwrap();
+        fs::create_dir_all(heroic.join("GamesConfig")).unwrap();
+        fs::write(
+            heroic.join("GamesConfig").join("EpicGame.json"),
+            r#"{"EpicGame": {"savesPath": "/config/save", "gogSaves": [{"location": "/config/gog"}]}, "version": "v0"}"#,
+        )
+        .unwrap();
+
+        let legendary =
+            SavesGame { app_name: "EpicGame".into(), title: "Epic Game".into(), runner: "legendary".into(), steam_app_id: None };
+        assert_eq!(host.legendary_install_path(&legendary).as_deref(), Some("/games/EpicGame"));
+        assert_eq!(host.legendary_install_path(&steam_game()), None);
+        assert_eq!(host.epic_save_path("EpicGame").as_deref(), Some("/saves/EpicGame"));
+        assert_eq!(host.epic_save_path("other"), None);
+        assert_eq!(host.game_config_save_locations("EpicGame", &host.home()), vec!["/config/save".to_string(), "/config/gog".to_string()]);
+        assert!(host.game_config_save_locations("other", &host.home()).is_empty());
     }
 
     #[test]

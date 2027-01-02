@@ -12,20 +12,30 @@ pub struct HostEnv {
     pub data_root: PathBuf,
     pub home: PathBuf,
     pub steam_dir: Option<PathBuf>,
+    /// Legendary's config folder when `LEGENDARY_CONFIG_PATH` is set; it
+    /// replaces the default Legendary config locations.
+    pub legendary_dir: Option<PathBuf>,
+    /// The user's config folder (`$XDG_CONFIG_HOME` / `~/.config` on Unix,
+    /// `%APPDATA%` on Windows) when detected from the environment. When
+    /// `None`, launcher config lookups derive it from `home`.
+    pub config_home: Option<PathBuf>,
 }
 
 impl HostEnv {
     pub fn new(data_root: impl Into<PathBuf>, home: impl Into<PathBuf>, steam_dir: Option<PathBuf>) -> Self {
-        Self { data_root: data_root.into(), home: home.into(), steam_dir }
+        Self { data_root: data_root.into(), home: home.into(), steam_dir, legendary_dir: None, config_home: None }
     }
 
     /// Reads the environment: `KEEPSAKE_DATA_DIR` or the platform data folder
-    /// (`<data>/keepsake`), the user's home folder, and an optional `STEAM_DIR`.
+    /// (`<data>/keepsake`), the user's home folder, an optional `STEAM_DIR`,
+    /// `LEGENDARY_CONFIG_PATH` and the platform config folder.
     pub fn detect() -> Result<Self, String> {
         let home = home_dir().ok_or_else(|| "cannot determine the home folder".to_string())?;
         let data_root = data_dir(&home);
         let steam_dir = std::env::var_os("STEAM_DIR").filter(|value| !value.is_empty()).map(PathBuf::from);
-        Ok(Self { data_root, home, steam_dir })
+        let legendary_dir = std::env::var_os("LEGENDARY_CONFIG_PATH").filter(|value| !value.is_empty()).map(PathBuf::from);
+        let config_home = dirs::config_dir();
+        Ok(Self { data_root, home, steam_dir, legendary_dir, config_home })
     }
 }
 
