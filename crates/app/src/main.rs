@@ -2,6 +2,7 @@
 
 mod app;
 mod format;
+mod session;
 mod ui;
 
 use std::sync::Arc;

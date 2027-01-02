@@ -35,6 +35,18 @@ pub fn format_time(iso: &str) -> String {
     }
 }
 
+/// A running duration as `m:ss`, or `h:mm:ss` from one hour up.
+pub fn elapsed_clock(seconds: u64) -> String {
+    let hours = seconds / 3600;
+    let minutes = (seconds % 3600) / 60;
+    let secs = seconds % 60;
+    if hours > 0 {
+        format!("{hours}:{minutes:02}:{secs:02}")
+    } else {
+        format!("{minutes}:{secs:02}")
+    }
+}
+
 /// Chinese label for a backup's `skipped_reason`; unknown reasons stay as-is.
 pub fn skipped_reason_label(reason: &str) -> String {
     match reason {
@@ -205,6 +217,16 @@ mod tests {
         let formatted = format_time("2026-01-01T00:00:00.000Z");
         assert_eq!(formatted.len(), 16, "{formatted}");
         assert!(formatted.contains('-') && formatted.contains(':'));
+    }
+
+    #[test]
+    fn elapsed_clocks_use_minutes_and_hours() {
+        assert_eq!(elapsed_clock(0), "0:00");
+        assert_eq!(elapsed_clock(9), "0:09");
+        assert_eq!(elapsed_clock(65), "1:05");
+        assert_eq!(elapsed_clock(3599), "59:59");
+        assert_eq!(elapsed_clock(3600), "1:00:00");
+        assert_eq!(elapsed_clock(3725), "1:02:05");
     }
 
     #[test]

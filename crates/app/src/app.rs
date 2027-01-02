@@ -1,7 +1,9 @@
 //! Keepsake application state and the background work loop.
 
+use std::collections::HashMap;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Arc;
+use std::time::Instant;
 
 use eframe::egui;
 use keepsake_host::detail::{self, GameRootsSummary};
@@ -10,7 +12,7 @@ use keepsake_host::library::{self, ManualGame};
 use keepsake_host::manifest::{ManifestRefreshOutcome, ManifestStatus, RefreshState};
 use keepsake_host::settings;
 use keepsake_host::KeepsakeHost;
-use keepsake_saves::config::{game_key, SavesGamePaths, SavesPath, SavesSettings};
+use keepsake_saves::config::{game_key, LearnedSavePath, SavesGamePaths, SavesMode, SavesPath, SavesSettings};
 use keepsake_saves::engine::backup::{backup_for_game, BackupReason, SavesBackupResult, SavesGame};
 use keepsake_saves::engine::list::{list_backups, BackupEntry};
 use keepsake_saves::engine::manage;
@@ -20,6 +22,7 @@ use keepsake_saves::engine::restore::{apply_restore, plan_restore, RestoreOutcom
 use keepsake_saves::engine::scan::ScannedFile;
 
 use crate::format;
+use crate::session::{self, SessionEvent};
 use crate::ui::strings;
 use crate::ui::theme;
 
@@ -49,8 +52,24 @@ pub struct GameDetail {
     pub key: String,
     pub roots: GameRootsSummary,
     pub scan: Vec<ScannedFile>,
+    pub learned: Vec<LearnedSavePath>,
     pub backups: Vec<BackupEntry>,
     pub undo: Option<UndoRecord>,
+}
+
+/// Where a game launched from the app is in its session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionPhase {
+    Launching,
+    Running,
+    WaitingAfterExit,
+}
+
+/// A game launched from the app whose session is still being tracked.
+#[derive(Debug, Clone)]
+pub struct ActiveSession {
+    pub phase: SessionPhase,
+    pub started_at: Option<Instant>,
 }
 
 /// One editable row of the custom save locations editor.
@@ -64,7 +83,11 @@ pub struct CustomRow {
 #[derive(Debug, Clone)]
 pub struct SettingsForm {
     pub backup_path: String,
-    pub mode_off: bool,
+    /// `"auto"` | `"manual"` | `"off"`.
+    pub mode: String,
+    pub interval_minutes: String,
+    pub realtime_learning: bool,
+    pub notify_only_on_failure: bool,
     pub keep_backups: String,
     pub max_mb: String,
     pub compress_backups: bool,
@@ -74,9 +97,17 @@ pub struct SettingsForm {
 
 impl SettingsForm {
     pub fn from_settings(settings: &SavesSettings, library_roots: &[String]) -> Self {
+        let mode = match settings.mode() {
+            SavesMode::Auto => "auto",
+            SavesMode::Manual => "manual",
+            SavesMode::Off => "off",
+        };
         Self {
             backup_path: settings.backup_path.clone(),
-            mode_off: settings.mode == "off",
+            mode: mode.to_string(),
+            interval_minutes: settings.interval_minutes.map(|minutes| minutes.to_string()).unwrap_or_default(),
+            realtime_learning: settings.realtime_learning,
+            notify_only_on_failure: settings.notify_only_on_failure,
             keep_backups: settings.keep_backups.to_string(),
             max_mb: (settings.max_backup_bytes / (1024 * 1024)).to_string(),
             compress_backups: settings.compress_backups,
@@ -178,18 +209,62 @@ pub enum RestoreDialog {
 pub enum BgMsg {
     Games(Result<Vec<SavesGame>, String>),
     ManualList(Result<Vec<ManualGame>, String>),
-    SettingsLoaded { result: Result<(SavesSettings, Vec<String>), String>, reset_form: bool },
-    Detail { key: String, roots: GameRootsSummary, scan: Vec<ScannedFile>, backups: Vec<BackupEntry>, undo: Option<UndoRecord> },
-    Plan { key: String, backup_id: String, result: Result<(RestorePlan, bool), String> },
-    BackupDone { key: String, title: String, result: SavesBackupResult },
-    RestoreDone { key: String, result: Result<RestoreOutcome, String> },
-    UndoDone { key: String, result: Result<usize, String> },
-    DeleteDone { key: String, result: Result<(), String> },
-    RenameDone { key: String, result: Result<(), String> },
-    LockDone { key: String, result: Result<(), String> },
-    CustomSaved { key: String, result: Result<(), String> },
+    SettingsLoaded {
+        result: Result<(SavesSettings, Vec<String>), String>,
+        reset_form: bool,
+    },
+    Detail {
+        key: String,
+        roots: GameRootsSummary,
+        scan: Vec<ScannedFile>,
+        learned: Vec<LearnedSavePath>,
+        backups: Vec<BackupEntry>,
+        undo: Option<UndoRecord>,
+    },
+    Session(SessionEvent),
+    Plan {
+        key: String,
+        backup_id: String,
+        result: Result<(RestorePlan, bool), String>,
+    },
+    BackupDone {
+        key: String,
+        title: String,
+        result: SavesBackupResult,
+    },
+    AutoBackupSaved {
+        key: String,
+        result: Result<(), String>,
+    },
+    RestoreDone {
+        key: String,
+        result: Result<RestoreOutcome, String>,
+    },
+    UndoDone {
+        key: String,
+        result: Result<usize, String>,
+    },
+    DeleteDone {
+        key: String,
+        result: Result<(), String>,
+    },
+    RenameDone {
+        key: String,
+        result: Result<(), String>,
+    },
+    LockDone {
+        key: String,
+        result: Result<(), String>,
+    },
+    CustomSaved {
+        key: String,
+        result: Result<(), String>,
+    },
     SettingsSaved(Result<(), String>),
-    ManifestDone { result: Result<ManifestRefreshOutcome, String>, forced: bool },
+    ManifestDone {
+        result: Result<ManifestRefreshOutcome, String>,
+        forced: bool,
+    },
     ManualSaved(Result<(), String>),
     ManualDeleted(Result<(), String>),
 }
@@ -246,9 +321,10 @@ fn load_detail_data(host: &KeepsakeHost, game: &SavesGame) -> GameDetail {
     let key = game_key_of(game);
     let roots = host.roots_summary(game);
     let scan = detail::scan_preview(host, game);
+    let learned = settings::load(host.env()).map(|s| s.learned_for(&game.runner, &game.app_name).to_vec()).unwrap_or_default();
     let backups = list_backups(host, game);
     let undo = undo::latest(&detail::undo_root(host), &game.app_name);
-    GameDetail { key, roots, scan, backups, undo }
+    GameDetail { key, roots, scan, learned, backups, undo }
 }
 
 pub struct KeepsakeApp {
@@ -268,6 +344,7 @@ pub struct KeepsakeApp {
     pub selected: Option<String>,
     pub detail: Option<GameDetail>,
     pub detail_loading: bool,
+    pub sessions: HashMap<String, ActiveSession>,
     pub custom_rows: Vec<CustomRow>,
     pub busy: Option<&'static str>,
     pub status: Option<StatusMessage>,
@@ -317,6 +394,7 @@ impl KeepsakeApp {
             selected: None,
             detail: None,
             detail_loading: false,
+            sessions: HashMap::new(),
             custom_rows: Vec::new(),
             busy: None,
             status: None,
@@ -413,7 +491,14 @@ impl KeepsakeApp {
         let host = self.host.clone();
         self.spawn_task(ctx, move || {
             let detail = load_detail_data(&host, &game);
-            BgMsg::Detail { key, roots: detail.roots, scan: detail.scan, backups: detail.backups, undo: detail.undo }
+            BgMsg::Detail {
+                key,
+                roots: detail.roots,
+                scan: detail.scan,
+                learned: detail.learned,
+                backups: detail.backups,
+                undo: detail.undo,
+            }
         });
     }
 
@@ -438,6 +523,52 @@ impl KeepsakeApp {
         if self.selected.as_deref() == Some(key) {
             self.refresh_selected_detail(ctx);
         }
+    }
+
+    pub fn start_launch(&mut self, ctx: &egui::Context, game: SavesGame) {
+        let key = game_key_of(&game);
+        if self.sessions.contains_key(&key) {
+            self.set_info(strings::GAME_RUNNING);
+            return;
+        }
+        match session::spawn(self.host.clone(), game, self.tx.clone(), ctx.clone()) {
+            Ok(()) => {
+                self.sessions.insert(key, ActiveSession { phase: SessionPhase::Launching, started_at: None });
+                self.status = None;
+            }
+            Err(error) => self.set_error(format!("{}：{error}", strings::LAUNCH_FAILED)),
+        }
+    }
+
+    pub fn start_set_auto_backup(&mut self, ctx: &egui::Context, game: SavesGame, enabled: bool) {
+        if self.busy.is_some() {
+            return;
+        }
+        if self.settings_error.is_some() {
+            self.set_error(strings::SETTINGS_FILE_INVALID);
+            return;
+        }
+        let key = game_key_of(&game);
+        let host = self.host.clone();
+        self.busy = Some(strings::SETTINGS_SAVING);
+        self.status = None;
+        self.spawn_task(ctx, move || {
+            let env = host.env().clone();
+            let result = settings::update(&env, move |settings| {
+                let entry_key = game_key(&game.runner, &game.app_name);
+                settings.auto_backup_off.retain(|entry| entry != &entry_key);
+                settings.auto_backup_on.retain(|entry| entry != &entry_key);
+                if !enabled {
+                    settings.auto_backup_off.push(entry_key);
+                } else if settings.mode() == SavesMode::Manual {
+                    settings.auto_backup_on.push(entry_key);
+                }
+                Ok(())
+            })
+            .map(|_| ())
+            .map_err(|error| format!("{error:#}"));
+            BgMsg::AutoBackupSaved { key, result }
+        });
     }
 
     pub fn start_backup(&mut self, ctx: &egui::Context, game: SavesGame) {
@@ -597,7 +728,23 @@ impl KeepsakeApp {
             self.set_error(strings::number_error(strings::SETTINGS_MAX_MB_FIELD));
             return;
         };
+        let interval_minutes = match self.settings_form.interval_minutes.trim() {
+            "" => None,
+            text => match text.parse::<u32>() {
+                Ok(value) => (value > 0).then_some(value),
+                Err(_) => {
+                    self.set_error(strings::number_error(strings::SETTINGS_INTERVAL_FIELD));
+                    return;
+                }
+            },
+        };
         let form = self.settings_form.clone();
+        let mode = match form.mode.as_str() {
+            "auto" | "manual" | "off" => form.mode.clone(),
+            _ => "manual".to_string(),
+        };
+        let realtime_learning = form.realtime_learning;
+        let notify_only_on_failure = form.notify_only_on_failure;
         let restore_paths: Vec<String> =
             form.restore_paths.iter().map(|path| path.trim().to_string()).filter(|path| !path.is_empty()).collect();
         let library_roots = form.library_roots.clone();
@@ -610,7 +757,10 @@ impl KeepsakeApp {
                 .and_then(|_| {
                     settings::update(&env, move |settings| {
                         settings.backup_path = form.backup_path.trim().to_string();
-                        settings.mode = if form.mode_off { "off".to_string() } else { "manual".to_string() };
+                        settings.mode = mode;
+                        settings.interval_minutes = interval_minutes;
+                        settings.realtime_learning = realtime_learning;
+                        settings.notify_only_on_failure = notify_only_on_failure;
                         settings.keep_backups = keep;
                         settings.max_backup_bytes = max_bytes;
                         settings.compress_backups = form.compress_backups;
@@ -662,6 +812,23 @@ impl KeepsakeApp {
             let result = library::remove_manual(host.env(), &app_name).map(|_| ()).map_err(|error| format!("{error:#}"));
             BgMsg::ManualDeleted(result)
         });
+    }
+
+    fn report_auto_backup(&mut self, title: &str, result: &SavesBackupResult, notify_only_on_failure: bool) {
+        if let Some(error) = &result.error {
+            self.set_error(format!("{}（{title}）：{error}", strings::AUTO_BACKUP_FAILED));
+        } else if let Some(reason) = &result.skipped_reason {
+            if !notify_only_on_failure {
+                self.set_info(strings::auto_backup_skipped(title, &format::skipped_reason_label(reason)));
+            }
+        } else if !result.warnings.is_empty() {
+            let saved = result.files.unwrap_or(0) as usize;
+            self.set_error(format!("{title}：{}", strings::backup_partial(saved, result.warnings.len())));
+        } else if !notify_only_on_failure {
+            let files = result.files.unwrap_or(0);
+            let size = format::format_size(result.bytes.unwrap_or(0));
+            self.set_info(strings::auto_backup_success(title, files, &size));
+        }
     }
 
     fn handle_messages(&mut self, ctx: &egui::Context) {
@@ -718,12 +885,50 @@ impl KeepsakeApp {
                     }
                 }
             },
-            BgMsg::Detail { key, roots, scan, backups, undo } => {
+            BgMsg::Detail { key, roots, scan, learned, backups, undo } => {
                 if self.selected.as_deref() == Some(key.as_str()) {
                     self.detail_loading = false;
-                    self.detail = Some(GameDetail { key, roots, scan, backups, undo });
+                    self.detail = Some(GameDetail { key, roots, scan, learned, backups, undo });
                 }
             }
+            BgMsg::Session(event) => match event {
+                SessionEvent::Failed { key, title, error } => {
+                    let _ = self.sessions.remove(&key);
+                    self.set_error(format!("{}（{title}）：{error}", strings::LAUNCH_FAILED));
+                    self.refresh_detail_for(ctx, &key);
+                }
+                SessionEvent::Running { key } => {
+                    if let Some(session) = self.sessions.get_mut(&key) {
+                        session.phase = SessionPhase::Running;
+                        session.started_at = Some(Instant::now());
+                    }
+                }
+                SessionEvent::Exited { key } => {
+                    if let Some(session) = self.sessions.get_mut(&key) {
+                        session.phase = SessionPhase::WaitingAfterExit;
+                    }
+                }
+                SessionEvent::PeriodicBackup { key, title, result } => {
+                    let notify_only = self.settings.notify_only_on_failure;
+                    self.report_auto_backup(&title, &result, notify_only);
+                    if result.ran || result.error.is_some() || !result.warnings.is_empty() {
+                        self.spawn_settings_reload(ctx, false);
+                        self.refresh_detail_for(ctx, &key);
+                    }
+                }
+                SessionEvent::Finished { key, title, learned, backup } => {
+                    let _ = self.sessions.remove(&key);
+                    if learned > 0 {
+                        self.set_info(strings::learned_count(&title, learned));
+                    }
+                    if let Some(result) = &backup {
+                        let notify_only = self.settings.notify_only_on_failure;
+                        self.report_auto_backup(&title, result, notify_only);
+                    }
+                    self.spawn_settings_reload(ctx, false);
+                    self.refresh_detail_for(ctx, &key);
+                }
+            },
             BgMsg::Plan { key, backup_id, result } => {
                 let applies = matches!(
                     &self.restore,
@@ -756,6 +961,15 @@ impl KeepsakeApp {
                     let files = result.files.unwrap_or(0);
                     let size = format::format_size(result.bytes.unwrap_or(0));
                     self.set_info(format!("{title}：{}", strings::backup_success(files, &size)));
+                }
+                self.spawn_settings_reload(ctx, false);
+                self.refresh_detail_for(ctx, &key);
+            }
+            BgMsg::AutoBackupSaved { key, result } => {
+                self.busy = None;
+                match result {
+                    Ok(()) => self.set_info(strings::SETTINGS_SAVED),
+                    Err(error) => self.set_error(format!("{}：{error}", strings::SETTINGS_SAVE_FAILED)),
                 }
                 self.spawn_settings_reload(ctx, false);
                 self.refresh_detail_for(ctx, &key);

@@ -99,7 +99,14 @@ impl SavesHost for KeepsakeHost {
         settings::load(&self.env)
     }
 
-    fn local_meta(&self, _app_name: &str) -> LocalMetaInfo {
+    fn local_meta(&self, app_name: &str) -> LocalMetaInfo {
+        let trimmed = app_name.trim();
+        if !trimmed.is_empty()
+            && trimmed.bytes().all(|byte| byte.is_ascii_digit())
+            && steam::steam_data(&self.env, trimmed).install.is_some()
+        {
+            return LocalMetaInfo { steam_app_id: Some(trimmed.to_string()), ..Default::default() };
+        }
         LocalMetaInfo::default()
     }
 

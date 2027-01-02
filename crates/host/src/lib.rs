@@ -3,6 +3,7 @@
 pub mod detail;
 pub mod discover;
 pub mod host;
+pub mod launch;
 pub mod library;
 pub mod manifest;
 pub mod paths;

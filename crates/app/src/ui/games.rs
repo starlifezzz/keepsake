@@ -1,16 +1,20 @@
 //! The "游戏" tab: game list, detail view and custom save locations.
 
+use std::time::Duration;
+
 use eframe::egui;
 use keepsake_saves::engine::backup::SavesGame;
 use keepsake_saves::engine::list::BackupEntry;
 use keepsake_saves::engine::restore::undo::UndoRecord;
 
-use crate::app::{game_key_of, CustomRow, DeleteDialog, GameDetail, KeepsakeApp, RenameDialog, UndoDialog, ROOT_OPTIONS};
+use crate::app::{game_key_of, CustomRow, DeleteDialog, GameDetail, KeepsakeApp, RenameDialog, SessionPhase, UndoDialog, ROOT_OPTIONS};
 use crate::format;
 use crate::ui::strings;
 use crate::ui::theme;
 
 enum DetailAction {
+    Launch,
+    ToggleAutoBackup(bool),
     Backup,
     Refresh,
     SaveCustom,
@@ -103,7 +107,30 @@ impl KeepsakeApp {
             }
         });
         let last_backup = self.settings.last_backup_for(&game.runner, &game.app_name).map(|entry| entry.at.clone()).unwrap_or_default();
-        ui.horizontal(|ui| {
+        let session = self.sessions.get(&key).cloned();
+        ui.horizontal_wrapped(|ui| {
+            match &session {
+                Some(active) => match active.phase {
+                    SessionPhase::Launching => {
+                        ui.spinner();
+                        ui.label(strings::LAUNCHING);
+                    }
+                    SessionPhase::Running => {
+                        let elapsed = active.started_at.map(|at| at.elapsed().as_secs()).unwrap_or(0);
+                        ui.colored_label(theme::CREAM, strings::game_running_for(&format::elapsed_clock(elapsed)));
+                        ctx.request_repaint_after(Duration::from_secs(1));
+                    }
+                    SessionPhase::WaitingAfterExit => {
+                        ui.spinner();
+                        ui.label(strings::SESSION_FINISHING);
+                    }
+                },
+                None => {
+                    if ui.add_enabled(!busy, theme::primary_button(ui, strings::LAUNCH_GAME)).clicked() {
+                        action = Some(DetailAction::Launch);
+                    }
+                }
+            }
             if ui.add_enabled(!busy, theme::primary_button(ui, strings::BACKUP_NOW)).clicked() {
                 action = Some(DetailAction::Backup);
             }
@@ -111,6 +138,18 @@ impl KeepsakeApp {
                 action = Some(DetailAction::Refresh);
             }
             ui.label(format!("{}：{}", strings::LAST_BACKUP, format::format_time(&last_backup)));
+        });
+        let settings_locked = self.settings_error.is_some();
+        let mode_off = self.settings.mode() == keepsake_saves::config::SavesMode::Off;
+        ui.horizontal(|ui| {
+            let mut auto_backup = self.settings.auto_backup_for(&game.runner, &game.app_name);
+            let toggle_enabled = !busy && !settings_locked && !mode_off;
+            if ui.add_enabled(toggle_enabled, egui::Checkbox::new(&mut auto_backup, strings::GAME_AUTO_BACKUP)).changed() {
+                action = Some(DetailAction::ToggleAutoBackup(auto_backup));
+            }
+            if mode_off {
+                ui.weak(strings::GAME_AUTO_BACKUP_OFF_HINT);
+            }
         });
         ui.separator();
 
@@ -125,6 +164,7 @@ impl KeepsakeApp {
             self.render_roots(ui, ctx, detail);
             ui.separator();
             self.render_scan(ui, detail);
+            self.render_learned(ui, detail);
             self.render_custom_paths(ui, &detail.key, busy, &mut action, &mut remove_row);
             if let Some(index) = remove_row {
                 self.custom_rows.remove(index);
@@ -142,6 +182,8 @@ impl KeepsakeApp {
         }
 
         match action {
+            Some(DetailAction::Launch) => self.start_launch(ctx, game.clone()),
+            Some(DetailAction::ToggleAutoBackup(enabled)) => self.start_set_auto_backup(ctx, game.clone(), enabled),
             Some(DetailAction::Backup) => self.start_backup(ctx, game.clone()),
             Some(DetailAction::Refresh) => self.select_game(&game, ctx),
             Some(DetailAction::SaveCustom) => self.start_save_custom(ctx, game.clone()),
@@ -199,6 +241,30 @@ impl KeepsakeApp {
                 });
             }
         });
+    }
+
+    fn render_learned(&self, ui: &mut egui::Ui, detail: &GameDetail) {
+        egui::CollapsingHeader::new(format!("{}（{}）", strings::SECTION_LEARNED, detail.learned.len())).default_open(true).show(
+            ui,
+            |ui| {
+                if detail.learned.is_empty() {
+                    ui.label(strings::LEARNED_EMPTY);
+                    return;
+                }
+                for entry in &detail.learned {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.monospace(format!("{}：{}", format::root_label(&entry.root), entry.path));
+                        ui.weak(strings::learned_sessions(entry.sessions));
+                        let (label, color) = if keepsake_saves::config::SavesSettings::learned_active(entry) {
+                            (strings::LEARNED_VERIFIED, theme::CREAM)
+                        } else {
+                            (strings::LEARNED_PENDING, theme::WARN)
+                        };
+                        ui.colored_label(color, label);
+                    });
+                }
+            },
+        );
     }
 
     fn render_custom_paths(

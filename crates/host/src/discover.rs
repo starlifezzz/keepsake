@@ -230,7 +230,7 @@ fn is_executable_file(_path: &Path) -> bool {
 /// Finds the most likely game executable at the top of `folder`: a `.exe`
 /// for Windows games, else an executable file (Linux). Entries whose name
 /// matches the folder are preferred; installers and helpers are skipped.
-fn find_executable(folder: &Path, folder_name: &str) -> Option<(PathBuf, &'static str)> {
+pub(crate) fn find_executable(folder: &Path, folder_name: &str) -> Option<(PathBuf, &'static str)> {
     let entries = fs::read_dir(folder).ok()?;
     let mut windows: Vec<(u8, String, PathBuf)> = Vec::new();
     let mut native: Vec<(u8, String, PathBuf)> = Vec::new();

@@ -20,9 +20,21 @@ pub const LAST_BACKUP: &str = "上次备份";
 pub const NO_BACKUP_YET: &str = "—";
 pub const COPY: &str = "复制";
 
+pub const LAUNCH_GAME: &str = "启动游戏";
+pub const LAUNCHING: &str = "正在启动…";
+pub const GAME_RUNNING: &str = "运行中";
+pub const SESSION_FINISHING: &str = "游戏已退出，等待存档写入并整理…";
+pub const LAUNCH_FAILED: &str = "启动游戏失败";
+pub const AUTO_BACKUP_FAILED: &str = "自动备份失败";
+pub const GAME_AUTO_BACKUP: &str = "游戏退出后自动备份";
+pub const GAME_AUTO_BACKUP_OFF_HINT: &str = "备份开关已关闭，自动备份不会运行";
 pub const BACKUP_NOW: &str = "立即备份";
 pub const REFRESH: &str = "刷新";
 pub const SECTION_SCAN: &str = "检测到的存档";
+pub const SECTION_LEARNED: &str = "已学习存档位置";
+pub const LEARNED_EMPTY: &str = "尚未从游戏会话学习到存档位置";
+pub const LEARNED_VERIFIED: &str = "已验证";
+pub const LEARNED_PENDING: &str = "累计两次会话后生效";
 pub const SECTION_CUSTOM_PATHS: &str = "自定义存档位置";
 pub const SECTION_BACKUPS: &str = "备份列表";
 pub const SCAN_EMPTY: &str = "未检测到存档文件，可添加自定义存档位置或刷新清单";
@@ -101,8 +113,13 @@ pub const SETTINGS_BACKUP_PATH: &str = "备份目录（留空使用默认目录�
 pub const SETTINGS_BACKUP_PATH_EFFECTIVE: &str = "当前生效路径";
 pub const SETTINGS_BACKUP_DEFAULT_HINT: &str = "留空 = 数据目录下的 saves";
 pub const SETTINGS_MODE: &str = "备份开关";
+pub const SETTINGS_MODE_AUTO: &str = "开启（自动备份）";
 pub const SETTINGS_MODE_MANUAL: &str = "开启（手动备份）";
 pub const SETTINGS_MODE_OFF: &str = "关闭";
+pub const SETTINGS_INTERVAL_MINUTES: &str = "运行中定时备份间隔（分钟，留空或 0 = 关闭）";
+pub const SETTINGS_INTERVAL_FIELD: &str = "运行中定时备份间隔";
+pub const SETTINGS_REALTIME_LEARNING: &str = "实时监控存档目录（学习存档位置）";
+pub const SETTINGS_NOTIFY_ONLY_ON_FAILURE: &str = "仅在自动备份失败时提示";
 pub const SETTINGS_KEEP_BACKUPS: &str = "每游戏保留份数（0 = 不限）";
 pub const SETTINGS_MAX_MB: &str = "每游戏总大小上限（MB，0 = 不限）";
 pub const SETTINGS_COMPRESS: &str = "压缩备份";
@@ -198,6 +215,26 @@ pub const UNDO_CONFIRM: &str = "确认撤销";
 
 pub fn backup_success(files: u64, size: &str) -> String {
     format!("已备份 {files} 个文件，共 {size}")
+}
+
+pub fn auto_backup_success(title: &str, files: u64, size: &str) -> String {
+    format!("{title}：自动备份完成（已备份 {files} 个文件，共 {size}）")
+}
+
+pub fn auto_backup_skipped(title: &str, reason: &str) -> String {
+    format!("{title}：自动备份跳过（{reason}）")
+}
+
+pub fn learned_sessions(sessions: u32) -> String {
+    format!("{sessions} 次会话")
+}
+
+pub fn learned_count(title: &str, count: usize) -> String {
+    format!("{title}：已学习 {count} 个存档位置")
+}
+
+pub fn game_running_for(elapsed: &str) -> String {
+    format!("游戏运行中（已运行 {elapsed}）")
 }
 
 pub fn backup_partial(saved: usize, failed: usize) -> String {

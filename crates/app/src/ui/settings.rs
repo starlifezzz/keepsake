@@ -72,9 +72,16 @@ impl KeepsakeApp {
                     });
                     ui.horizontal(|ui| {
                         ui.label(theme::field_label(strings::SETTINGS_MODE));
-                        ui.radio_value(&mut self.settings_form.mode_off, false, strings::SETTINGS_MODE_MANUAL);
-                        ui.radio_value(&mut self.settings_form.mode_off, true, strings::SETTINGS_MODE_OFF);
+                        ui.radio_value(&mut self.settings_form.mode, "auto".to_string(), strings::SETTINGS_MODE_AUTO);
+                        ui.radio_value(&mut self.settings_form.mode, "manual".to_string(), strings::SETTINGS_MODE_MANUAL);
+                        ui.radio_value(&mut self.settings_form.mode, "off".to_string(), strings::SETTINGS_MODE_OFF);
                     });
+                    ui.horizontal(|ui| {
+                        ui.label(theme::field_label(strings::SETTINGS_INTERVAL_MINUTES));
+                        ui.add(egui::TextEdit::singleline(&mut self.settings_form.interval_minutes).desired_width(80.0));
+                    });
+                    ui.checkbox(&mut self.settings_form.realtime_learning, strings::SETTINGS_REALTIME_LEARNING);
+                    ui.checkbox(&mut self.settings_form.notify_only_on_failure, strings::SETTINGS_NOTIFY_ONLY_ON_FAILURE);
                     ui.horizontal(|ui| {
                         ui.label(theme::field_label(strings::SETTINGS_KEEP_BACKUPS));
                         ui.add(egui::TextEdit::singleline(&mut self.settings_form.keep_backups).desired_width(80.0));
