@@ -91,22 +91,18 @@ pub fn render(ui: &mut egui::Ui, ctx: &egui::Context, elapsed: f32, skip: bool) 
         let painter = ui.painter();
         painter.rect_filled(rect, egui::CornerRadius::same(0), theme::BG);
 
-        let max_w = (rect.width() - 80.0).max(320.0);
-        let max_h = (rect.height() - 120.0).max(220.0);
-        let monitor_w = (rect.width() * 0.62).clamp(360.0, 760.0).min(max_w);
-        let monitor_h = (monitor_w * 0.72).min(max_h);
-        let bezel = Rect::from_center_size(rect.center(), egui::vec2(monitor_w, monitor_h));
+        let scale = (rect.width() / 760.0).clamp(0.85, 1.8);
+        // The monitor body fills the window; only a thin bezel borders the tube.
+        let bezel = rect.shrink(4.0);
+        painter.rect_filled(bezel, egui::CornerRadius::same(16), BEZEL);
+        painter.rect_stroke(bezel, egui::CornerRadius::same(16), Stroke::new(1.5, theme::BORDER), egui::StrokeKind::Inside);
 
-        // Rose glow around the monitor body.
-        for (grow, alpha) in [(22.0, 10u8), (12.0, 18), (5.0, 30)] {
-            painter.rect_filled(bezel.expand(grow), egui::CornerRadius::same(18), with_alpha(theme::ROSE, f32::from(alpha) / 255.0));
-        }
-        painter.rect_filled(bezel, egui::CornerRadius::same(18), BEZEL);
-        painter.rect_stroke(bezel, egui::CornerRadius::same(18), Stroke::new(1.5, theme::BORDER), egui::StrokeKind::Inside);
-
+        let side = 18.0 * scale;
+        let top_margin = 16.0 * scale;
+        let bottom_margin = 38.0 * scale;
         let screen_full = Rect::from_min_max(
-            egui::pos2(bezel.left() + 24.0, bezel.top() + 22.0),
-            egui::pos2(bezel.right() - 24.0, bezel.bottom() - 46.0),
+            egui::pos2(bezel.left() + side, bezel.top() + top_margin),
+            egui::pos2(bezel.right() - side, bezel.bottom() - bottom_margin),
         );
         let power = frame.power.max(0.02);
         let screen = Rect::from_center_size(screen_full.center(), egui::vec2(screen_full.width(), (screen_full.height() * power).max(2.0)));
@@ -116,22 +112,31 @@ pub fn render(ui: &mut egui::Ui, ctx: &egui::Context, elapsed: f32, skip: bool) 
         let alpha = frame.content;
         if alpha > 0.01 {
             let t = frame.elapsed;
-            let left = screen.left() + 18.0;
-            let right = screen.right() - 18.0;
-            let top = screen.top() + 14.0;
-            let bottom = screen.bottom() - 16.0;
+            let left = screen.left() + 20.0 * scale;
+            let right = screen.right() - 20.0 * scale;
+            let top = screen.top() + 16.0 * scale;
+            let bottom = screen.bottom() - 14.0 * scale;
 
             // Soft phosphor bloom in the middle of the tube.
-            painter.circle_filled(screen.center(), screen.width() * 0.42, with_alpha(theme::ROSE_BRIGHT, 0.08 * alpha));
+            for (radius, glow) in [(0.40, 0.05), (0.30, 0.05), (0.20, 0.06)] {
+                painter.circle_filled(screen.center(), screen.width() * radius, with_alpha(theme::ROSE_BRIGHT, glow * alpha));
+            }
 
-            text(painter, egui::pos2(left, top), Align2::LEFT_TOP, "AIRLOCK [OK]", 14.0, with_alpha(theme::CREAM, alpha));
-            text(painter, egui::pos2(left, top + 20.0), Align2::LEFT_TOP, "PURGE <-", 12.0, with_alpha(theme::ROSE_BRIGHT, alpha));
-            text(painter, egui::pos2(right, top), Align2::RIGHT_TOP, "SYNC V1.4", 14.0, with_alpha(theme::CREAM, alpha));
+            text(painter, egui::pos2(left, top), Align2::LEFT_TOP, "AIRLOCK [OK]", 15.0 * scale, with_alpha(theme::CREAM, alpha));
+            text(
+                painter,
+                egui::pos2(left, top + 21.0 * scale),
+                Align2::LEFT_TOP,
+                "PURGE <-",
+                12.0 * scale,
+                with_alpha(theme::ROSE_BRIGHT, alpha),
+            );
+            text(painter, egui::pos2(right, top), Align2::RIGHT_TOP, "SYNC V1.4", 15.0 * scale, with_alpha(theme::CREAM, alpha));
 
             // Centre status box: warning first, then all clear.
             let warn_center = egui::pos2(screen.center().x, screen.top() + screen.height() * 0.42);
-            let box_w = (screen.width() * 0.62).min(330.0);
-            let box_h = (screen.height() * 0.30).clamp(56.0, 92.0);
+            let box_w = (screen.width() * 0.44).clamp(260.0, 620.0);
+            let box_h = (screen.height() * 0.28).clamp(70.0, 200.0);
             let warn_rect = Rect::from_center_size(warn_center, egui::vec2(box_w, box_h));
             let pulse = 0.65 + 0.35 * (t * 6.0).sin().abs();
             match frame.warning {
@@ -148,16 +153,16 @@ pub fn render(ui: &mut egui::Ui, ctx: &egui::Context, elapsed: f32, skip: bool) 
                         warn_center - egui::vec2(0.0, box_h * 0.28),
                         Align2::CENTER_CENTER,
                         "WARNING !",
-                        18.0,
+                        18.0 * scale,
                         with_alpha(theme::CREAM, alpha * pulse),
                     );
-                    text(painter, warn_center, Align2::CENTER_CENTER, "UPLINK COMPROMISED", 12.0, with_alpha(theme::CREAM, alpha));
+                    text(painter, warn_center, Align2::CENTER_CENTER, "UPLINK COMPROMISED", 12.0 * scale, with_alpha(theme::CREAM, alpha));
                     text(
                         painter,
                         warn_center + egui::vec2(0.0, box_h * 0.26),
                         Align2::CENTER_CENTER,
                         "CHECK MEMORY",
-                        12.0,
+                        12.0 * scale,
                         with_alpha(theme::ROSE_BRIGHT, alpha),
                     );
                 }
@@ -174,7 +179,7 @@ pub fn render(ui: &mut egui::Ui, ctx: &egui::Context, elapsed: f32, skip: bool) 
                         warn_center - egui::vec2(0.0, box_h * 0.18),
                         Align2::CENTER_CENTER,
                         "UPLINK SECURE",
-                        16.0,
+                        16.0 * scale,
                         with_alpha(theme::CREAM, alpha),
                     );
                     text(
@@ -182,7 +187,7 @@ pub fn render(ui: &mut egui::Ui, ctx: &egui::Context, elapsed: f32, skip: bool) 
                         warn_center + egui::vec2(0.0, box_h * 0.22),
                         Align2::CENTER_CENTER,
                         "VAULT READY",
-                        12.0,
+                        12.0 * scale,
                         with_alpha(theme::CRT, alpha),
                     );
                 }
@@ -193,16 +198,17 @@ pub fn render(ui: &mut egui::Ui, ctx: &egui::Context, elapsed: f32, skip: bool) 
                 if index >= frame.lines {
                     break;
                 }
-                let y = lines_top + index as f32 * 17.0;
-                if y > screen.bottom() - 42.0 {
+                let y = lines_top + index as f32 * 17.0 * scale;
+                if y > screen.bottom() - 56.0 * scale {
                     break;
                 }
                 let color = if index + 1 == BOOT_LINES.len() { theme::CREAM } else { theme::CRT };
-                text(painter, egui::pos2(left, y), Align2::LEFT_TOP, line, 12.0, with_alpha(color, alpha));
+                text(painter, egui::pos2(left, y), Align2::LEFT_TOP, line, 12.0 * scale, with_alpha(color, alpha));
             }
 
             // Loading bar above the bottom prompt.
-            let bar = Rect::from_min_max(egui::pos2(left, screen.bottom() - 34.0), egui::pos2(right, screen.bottom() - 30.0));
+            let bar =
+                Rect::from_min_max(egui::pos2(left, screen.bottom() - 34.0 * scale), egui::pos2(right, screen.bottom() - 30.0 * scale));
             painter.rect_filled(bar, egui::CornerRadius::same(2), with_alpha(theme::BORDER, 0.6 * alpha));
             if frame.progress > 0.0 {
                 let fill = Rect::from_min_max(bar.min, egui::pos2(bar.left() + bar.width() * frame.progress, bar.max.y));
@@ -217,14 +223,14 @@ pub fn render(ui: &mut egui::Ui, ctx: &egui::Context, elapsed: f32, skip: bool) 
             } else {
                 "S:\\> ".to_string()
             };
-            text(painter, egui::pos2(left, bottom), Align2::LEFT_BOTTOM, &prompt, 12.0, with_alpha(theme::ROSE_BRIGHT, alpha));
+            text(painter, egui::pos2(left, bottom), Align2::LEFT_BOTTOM, &prompt, 12.0 * scale, with_alpha(theme::ROSE_BRIGHT, alpha));
             let sys = if frame.progress >= 1.0 { "SYS READY" } else { "SYS INIT" };
             text(
                 painter,
                 egui::pos2(right, bottom),
                 Align2::RIGHT_BOTTOM,
                 sys,
-                12.0,
+                12.0 * scale,
                 with_alpha(theme::CREAM, alpha * (0.65 + 0.35 * (t * 4.0).sin().abs())),
             );
 
@@ -250,22 +256,21 @@ pub fn render(ui: &mut egui::Ui, ctx: &egui::Context, elapsed: f32, skip: bool) 
             egui::StrokeKind::Inside,
         );
 
-        // Bezel label and power LED.
-        text(painter, egui::pos2(bezel.left() + 26.0, bezel.bottom() - 18.0), Align2::LEFT_BOTTOM, "KEEPSAKE CRT-88", 11.0, theme::MUTED);
-        let led = egui::pos2(bezel.right() - 32.0, bezel.bottom() - 24.0);
+        // Bezel label, skip hint and power LED in the bottom strip.
+        let strip_y = bezel.bottom() - bottom_margin * 0.5;
+        text(painter, egui::pos2(bezel.left() + side, strip_y), Align2::LEFT_CENTER, "KEEPSAKE CRT-88", 11.0 * scale, theme::MUTED);
+        let led = egui::pos2(bezel.right() - side - 6.0, strip_y);
         let led_pulse = 0.55 + 0.45 * (frame.elapsed * 5.0).sin().abs();
-        painter.circle_filled(led, 9.0, with_alpha(POWER_RED, 0.25 * led_pulse));
-        painter.circle_filled(led, 4.5, with_alpha(POWER_RED, led_pulse));
-
-        // Skip hint under the monitor.
+        let led_radius = (4.5 * scale).min(8.0);
+        painter.circle_filled(led, led_radius * 2.2, with_alpha(POWER_RED, 0.25 * led_pulse));
+        painter.circle_filled(led, led_radius, with_alpha(POWER_RED, led_pulse));
         if frame.content > 0.01 {
-            let hint_y = (bezel.bottom() + 34.0).min(rect.bottom() - 14.0);
             text(
                 painter,
-                egui::pos2(rect.center().x, hint_y),
+                egui::pos2(bezel.center().x, strip_y),
                 Align2::CENTER_CENTER,
                 strings::BOOT_SKIP_HINT,
-                12.0,
+                12.0 * scale,
                 with_alpha(theme::MUTED, frame.content * (1.0 - frame.fade)),
             );
         }
