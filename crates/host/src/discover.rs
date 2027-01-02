@@ -1098,6 +1098,31 @@ mod tests {
     }
 
     #[test]
+    fn rescan_after_manifest_refresh_retitles_discovered_games() {
+        let (dir, env) = env();
+        let root = dir.path().join("library");
+        write_file(&root.join("My Game v1.2").join("game.exe"), b"MZ");
+        save_roots(&env, &[root.to_string_lossy().into_owned()]).unwrap();
+
+        // Before a cached manifest exists the folder name is the title.
+        assert_eq!(refresh_library_games(&env, || None).unwrap(), 1);
+        let before = library::load_manual(&env).unwrap();
+        assert_eq!(before.len(), 1);
+        assert_eq!(before[0].title, "My Game v1.2");
+        assert!(before[0].discovered);
+
+        // The next scan matches the folder against the manifest and only
+        // replaces the title, keeping the same discovered entry.
+        let manifest = manifest_with(&["My Game"]);
+        assert_eq!(refresh_library_games(&env, || Some(Arc::new(manifest))).unwrap(), 1);
+        let after = library::load_manual(&env).unwrap();
+        assert_eq!(after.len(), 1);
+        assert_eq!(after[0].title, "My Game");
+        assert_eq!(after[0].app_name, before[0].app_name);
+        assert!(after[0].discovered);
+    }
+
+    #[test]
     fn folders_matching_existing_games_are_not_duplicated_and_edits_take_ownership() {
         let (dir, env) = env();
         let root = dir.path().join("library");

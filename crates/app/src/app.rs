@@ -339,6 +339,8 @@ pub struct KeepsakeApp {
     pub manual_error: Option<String>,
     pub games: Vec<SavesGame>,
     pub games_loading: bool,
+    /// Set when a refresh is requested while `games_loading` is still true.
+    games_pending: bool,
     pub games_error: Option<String>,
     pub search: String,
     pub selected: Option<String>,
@@ -389,6 +391,7 @@ impl KeepsakeApp {
             manual_error,
             games: Vec::new(),
             games_loading: false,
+            games_pending: false,
             games_error: None,
             search: String::new(),
             selected: None,
@@ -441,6 +444,10 @@ impl KeepsakeApp {
     }
 
     pub fn spawn_games(&mut self, ctx: &egui::Context) {
+        if self.games_loading {
+            self.games_pending = true;
+            return;
+        }
         self.games_loading = true;
         let host = self.host.clone();
         self.spawn_task(ctx, move || {
@@ -860,6 +867,10 @@ impl KeepsakeApp {
                         self.set_error(error);
                     }
                 }
+                if self.games_pending {
+                    self.games_pending = false;
+                    self.spawn_games(ctx);
+                }
             }
             BgMsg::ManualList(result) => match result {
                 Ok(games) => {
@@ -1048,6 +1059,7 @@ impl KeepsakeApp {
             }
             BgMsg::ManifestDone { result, forced } => {
                 self.manifest_refreshing = false;
+                let refreshed = result.is_ok();
                 self.manifest_status = self.host.manifest_status();
                 if forced {
                     self.manifest_message = Some(match result {
@@ -1057,6 +1069,11 @@ impl KeepsakeApp {
                         }
                         Err(error) => StatusMessage { text: format!("{}：{error}", strings::REFRESH_FAILED), kind: StatusKind::Error },
                     });
+                }
+                if refreshed {
+                    // Library games discovered before a cached manifest existed
+                    // can now be matched against it.
+                    self.spawn_games(ctx);
                 }
                 if self.selected.is_some() {
                     self.refresh_selected_detail(ctx);
