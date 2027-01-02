@@ -1,3 +1,4 @@
+pub mod boot;
 pub mod dialogs;
 pub mod games;
 pub mod settings;

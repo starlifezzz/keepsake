@@ -291,6 +291,12 @@ keepsake (app)  ──>  keepsake-host  ──>  keepsake-saves
 - 时间显示：把 ISO 时间按本地时区格式化为 `YYYY-MM-DD HH:MM`（解析失败则原文显示）。
 - 大小显示：`B/KiB/MiB/GiB` 一位小数进位。
 
+### 5.9 启动加载动画
+
+- 应用启动时先显示约 2.2 秒的 CRT 开机画面（`ui/boot.rs`，参考 GMK Symbiote 包装上的紫色 CRT 终端，沿用 plum/rose 配色）：显示器外壳 + 红电源 LED、屏幕通电纵向展开、终端头部（`AIRLOCK [OK]` / `PURGE <-` / `SYNC V1.4`）、中间警告框（`WARNING ! / UPLINK COMPROMISED / CHECK MEMORY`，1.5 秒后转为 `UPLINK SECURE / VAULT READY`）、逐行启动日志、底部 `S:\>_ Uplink established` 提示与进度条、`SYS INIT/READY`、扫描线与屏幕辉光。
+- 计时逻辑抽成纯函数 `frame_at(elapsed, skip)`（电源展开、内容淡入、日志行数、警告阶段、进度、淡出、是否结束），单测覆盖边界与单调性。
+- 0.2 秒后点击或按任意键跳过；结束后回到正常界面（后台游戏列表与 manifest 刷新在启动动画期间已并行进行）。
+
 ## 6. 依赖
 
 workspace 依赖（都需与 workspace `rust-version = 1.95.0` 兼容）：
@@ -323,7 +329,7 @@ workspace 依赖（都需与 workspace `rust-version = 1.95.0` 兼容）：
 
 ### 7.2 `keepsake` 应用测试
 
-- 纯函数：大小格式化、ISO→本地时间格式化、`skipped_reason` 中文映射、`SyncSource` 映射、自定义路径校验。
+- 纯函数：大小格式化、ISO→本地时间格式化、`skipped_reason` 中文映射、`SyncSource` 映射、自定义路径校验、启动动画计时（`boot::frame_at`）。
 - 解析/渲染逻辑抽成纯函数，不在测试里起窗口；UI 主流程做本机实跑冒烟（见 §7.4）。
 
 ### 7.3 CI

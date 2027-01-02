@@ -1,6 +1,7 @@
 //! All user-visible text of the app (Simplified Chinese).
 
 pub const WINDOW_TITLE: &str = "Keepsake 存档备份";
+pub const BOOT_SKIP_HINT: &str = "点击或按任意键跳过";
 pub const TAB_GAMES: &str = "游戏";
 pub const TAB_SETTINGS: &str = "设置";
 

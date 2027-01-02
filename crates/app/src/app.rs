@@ -332,6 +332,8 @@ pub struct KeepsakeApp {
     tx: Sender<BgMsg>,
     rx: Receiver<BgMsg>,
     pub tab: Tab,
+    boot_active: bool,
+    boot_started: Instant,
     pub settings: SavesSettings,
     pub settings_error: Option<String>,
     pub settings_form: SettingsForm,
@@ -384,6 +386,8 @@ impl KeepsakeApp {
             tx,
             rx,
             tab: Tab::Games,
+            boot_active: true,
+            boot_started: Instant::now(),
             settings_form: SettingsForm::from_settings(&settings, &library_roots),
             settings,
             settings_error,
@@ -1113,6 +1117,16 @@ impl eframe::App for KeepsakeApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.handle_messages(&ctx);
+        if self.boot_active {
+            let elapsed = self.boot_started.elapsed().as_secs_f32();
+            let skip = ctx.input(|input| {
+                input.pointer.any_click() || input.events.iter().any(|event| matches!(event, egui::Event::Key { pressed: true, .. }))
+            });
+            if !crate::ui::boot::render(ui, &ctx, elapsed, skip) {
+                return;
+            }
+            self.boot_active = false;
+        }
         self.render_banners(ui, &ctx);
         self.render_top_panel(ui);
         self.render_status(ui);

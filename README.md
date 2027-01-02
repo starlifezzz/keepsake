@@ -48,6 +48,7 @@ settings screen.
 [ OK ] refresh and cache the save manifest from upstream
 [ OK ] read legacy Ludusavi backup layouts
 [ OK ] Simplified Chinese desktop UI (eframe / egui)
+[ OK ] CRT boot screen animation (skippable)
 ```
 
 ## // ARCHITECTURE
