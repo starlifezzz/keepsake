@@ -1,25 +1,24 @@
 # Keepsake 桌面应用设计（宿主层 + 简体中文 UI）
 
 日期：2027-01-01
-状态：待评审
+状态：已实现（2027-01-02 更新）
 
 ## 1. 目标与范围
 
 把 `keepsake-saves` 引擎（已有）接入一个可独立运行的桌面应用：
 
-- 探测本机 Steam 已安装游戏，支持手动添加自定义游戏。
+- 探测本机 Steam、配置的游戏库目录（含 Wine 前缀）与反安装注册表中的已安装游戏，支持手动添加自定义游戏。
+- 读取 Epic/Legendary 与 Heroic 的安装、存档路径（宿主能力；Legendary 游戏尚未列入游戏列表，见 §4.8）；支持 Windows 与 Wine 前缀注册表存档的备份/恢复。
 - 展示选中游戏的存档检测结果、备份列表。
 - 手动备份、带预览的恢复、恢复撤销、重命名、锁定/解锁、删除。
-- 设置页（备份目录、保留策略、压缩、额外恢复目录、备份开关、manifest 刷新、手动游戏管理）。
+- 启动游戏并跟踪进程：运行中监控存档目录、可选定周期备份，退出后学习存档位置并自动备份。
+- 设置页（备份目录、保留策略、压缩、额外恢复目录、备份开关、自动备份与定时/学习选项、游戏库目录、manifest 刷新、手动游戏管理）。
 - 界面语言：简体中文（首版不做语言切换）。
 
 ### 非目标（首版不做）
 
-- 不启动游戏、不做自动备份 / 游戏运行时监控 / 定时备份 / 会话学习触发。
-- 不导入 Epic/Legendary 安装与存档路径（宿主接口对应方法返回空）。
-- 不做 Windows 注册表后端：Windows 上 `registry_backend()` 返回 `None`，涉及注册表键的备份/恢复在界面提示跳过，不做假实现。
 - 不做单文件 zip 导出/导入、不做旧 Ludusavi 备份的专用界面（引擎 `list_backups` 仍会列出旧格式条目，按只读展示）。
-- 不打包中文字体文件，运行时加载系统字体（见 §6）。
+- 不打包中文字体文件，运行时使用 eframe/egui 的系统字体回退（见 §5.7）。
 - 不改动 `crates/saves` 引擎的公开行为与 `SavesHost` 边界（除测量后确认必要的极小修补外，默认不改引擎）。
 
 ## 2. 现有基础（已核实）
@@ -57,8 +56,8 @@
 
 | 路径 | crate 名 | 职责 |
 | --- | --- | --- |
-| `crates/host` | `keepsake-host` | 桌面宿主：数据目录、设置读写、游戏列表（Steam 探测 + 手动游戏）、Wine 前缀辅助、manifest 缓存与刷新、`SavesHost` 实现。纯同步库，无 UI 依赖。 |
-| `crates/app` | `keepsake` | egui/eframe 桌面应用二进制：简体中文 UI、后台任务调度、错误展示。 |
+| `crates/host` | `keepsake-host` | 桌面宿主：数据目录、设置读写、游戏列表（Steam 探测 + 游戏库目录/注册表自动发现 + 手动游戏）、Wine 前缀辅助、Epic/Legendary 元数据读取、启动与进程跟踪、manifest 缓存与刷新、Windows/Wine 注册表后端、`SavesHost` 实现。纯同步库，无 UI 依赖。 |
+| `crates/app` | `keepsake` | egui/eframe 桌面应用二进制：简体中文 UI、后台任务调度、游戏会话与自动备份、错误展示。 |
 
 依赖方向：
 
@@ -66,6 +65,7 @@
 keepsake (app)  ──>  keepsake-host  ──>  keepsake-saves
       │                    │
       └──> eframe/egui     └──> dirs, serde, serde_json, chrono, log, anyhow, keepsake-saves
+                                └──> (Windows) windows-sys
 ```
 
 `crates/saves` 不反向依赖任何宿主/UI 代码。
@@ -85,7 +85,8 @@ keepsake (app)  ──>  keepsake-host  ──>  keepsake-saves
 ```
 <data_root>/
   settings.json        SavesSettings（含未知键），原子写（temp sibling + rename）
-  games.json           手动游戏列表
+  games.json           手动游戏与自动发现游戏列表
+  libraries.json       游戏库目录（自动发现扫描的根目录）
   manifest/
     manifest.yaml      ManifestStore 缓存
     manifest.meta.json ManifestStore 元数据（URL/etag/fetched_at/sha256）
@@ -93,7 +94,7 @@ keepsake (app)  ──>  keepsake-host  ──>  keepsake-saves
   restore-undo/        恢复前 undo 快照根（undo_root）
 ```
 
-`HostEnv` 结构承载可注入的参数（`data_root`、`home`、`steam_dir` 覆盖），测试用临时目录构造，不依赖真实用户环境；生产用 `HostEnv::detect()` 读取环境变量与 `dirs`。
+`HostEnv` 结构承载可注入的参数（`data_root`、`home`、`steam_dir`、`legendary_dir`、`config_home`），测试用临时目录构造，不依赖真实用户环境；生产用 `HostEnv::detect()` 读取环境变量（`KEEPSAKE_DATA_DIR`、`STEAM_DIR`、`LEGENDARY_CONFIG_PATH`）与 `dirs`。
 
 ### 4.2 `settings.rs`
 
@@ -141,12 +142,13 @@ keepsake (app)  ──>  keepsake-host  ──>  keepsake-saves
       executable: Option<String>,
       platform: Option<String>,  // "windows" | "linux" | None
       wine_prefix: Option<String>,
+      discovered: bool,          // 由自动发现写入；编辑后转为普通手动游戏
   }
   ```
   - `app_name` 生成规则：取标题经 `manifest::sanitize_component(title, "game")` 后的小写 ASCII 片段（无 ASCII 字母数字时用 `"game"`），加 6 位随机十六进制后缀，确保与现有手动游戏及 `manual-` 前缀不冲突；`app_name` 形如 `manual-<slug>-<hex>`。
   - 转为 `SavesGame`：`runner = "manual"`，`app_name` 如上，`title`，`steam_app_id = None`。
   - `games.json` 缺失 → 空列表；非法 JSON → 返回错误，不覆盖。
-- `list_games(host) -> Vec<SavesGame>`：Steam 游戏（按 `title` 不区分大小写排序）在前，手动游戏（按标题排序）在后。
+- `list_games(host) -> Vec<SavesGame>`：先调用 `discover::refresh_library_games` 把扫描结果合并进手动列表，再返回 Steam 游戏（按 `title` 不区分大小写排序）在前、手动游戏（按标题排序）在后。
 - 增删改手动游戏：写 `games.json` 原子落盘；删除手动游戏只删库条目，不删除其备份与设置中的 `game_paths`/`learned`（界面删除确认里说明）。
 
 ### 4.5 `host.rs`（`SavesHost` 实现）
@@ -157,14 +159,16 @@ keepsake (app)  ──>  keepsake-host  ──>  keepsake-saves
 | `exists` | `Path::new(path).exists()` |
 | `data_root` | `HostEnv.data_root` |
 | `load_saves_settings` | `settings::load()` |
-| `local_meta` | 返回 `LocalMetaInfo::default()`（首版无额外元数据文件） |
-| `sideload` | 仅在 `game.runner == "manual"` 时查 `games.json` 对应记录，填 `install_path`/`executable`/`platform`/`folder_name = install_path 的末段` |
-| `legendary_install_path` / `epic_save_path` / `game_config_save_locations` | 返回 `None` / 空 |
+| `local_meta` | 当 `app_name` 为纯数字且能探测到对应 Steam 安装目录时返回 `LocalMetaInfo { steam_app_id: Some(app_name), .. }`，否则默认空值 |
+| `sideload` | 仅在 `game.runner == "manual"` 时查 `games.json` 对应记录（含自动发现条目），填 `install_path`/`executable`/`platform`/`folder_name = install_path 的末段` |
+| `legendary_install_path` | `runner == "legendary"` 时读 Legendary `installed.json` 的 `install_path`（§4.8） |
+| `epic_save_path` | 读 Legendary `installed.json` 的 `save_path`（§4.8） |
+| `game_config_save_locations` | 读 Heroic `GamesConfig/<app>.json` 的 `savesPath` 与 `gogSaves[].location`（§4.8） |
 | `steam_data` | §4.3 |
 | `configured_wine_prefix` | 仅手动游戏：返回 `wine_prefix` 非空值 |
 | `shared_wine_prefixes` | `~/.wine` + 被 2 个及以上手动游戏配置为 `wine_prefix` 的归一化路径（去重） |
 | `record_saves_backup` / `record_learned_saves` / `import_learned_saves` / `cleanup_learned_noise` | §4.2 |
-| `registry_backend` | `#[cfg(not(windows))]`：`roots::game_roots(self, game).prefix` 存在则 `Some(Arc::new(WineRegistry::new(prefix)))`，否则 `None`；`#[cfg(windows)]`：`None` |
+| `registry_backend` | `#[cfg(not(windows))]`：`roots::game_roots(self, game).prefix` 存在则 `Some(Arc::new(WineRegistry::new(prefix)))`，否则 `None`；`#[cfg(windows)]`：`Some(Arc::new(WindowsRegistry::new()))`（真实 HKCU/HKLM，§4.8） |
 | `save_manifest` | 读 `manifest::cached()`（§4.6），无缓存返回 `None` |
 
 ### 4.6 `manifest.rs`
@@ -188,6 +192,13 @@ keepsake (app)  ──>  keepsake-host  ──>  keepsake-saves
 - `undo_root(host) -> PathBuf`：`data_root/restore-undo`。
 - `steam_game_running(app_id) -> bool`：Steam 游戏是否正在运行。非 Windows：扫描 `/proc/*/cmdline` 是否含参数 `AppId=<app_id>`；Windows：首版恒返回 `false`（界面标注「未检测」不适用，仅作提醒）。用于恢复预览/执行前的运行中警告。
 
+### 4.8 自动发现、Epic 元数据、启动与注册表（2027-01-02 更新）
+
+- `discover.rs`：`libraries.json` 保存用户配置的游戏库目录；`refresh_library_games` 扫描目录（含 `drive_c` 的 Wine 前缀）、Wine 前缀注册表与 Windows 系统 Uninstall 键，用 manifest 标题匹配，合并为 `discovered: true` 的手动条目；目录消失的自动发现条目被移除，用户编辑后转为普通手动游戏。`KeepsakeHost::list_games` 每次先刷新自动发现结果。
+- `legendary.rs`：只读读取 Legendary `installed.json`（`install_path` / `save_path`）与 Heroic `GamesConfig/<app>.json`（`savesPath` / `gogSaves[].location`）。配置目录查找顺序：`LEGENDARY_CONFIG_PATH` 优先，否则 `<config_home>/legendary`、Heroic `legendaryConfig/legendary`，Windows 再加 `~/.config/legendary`；Heroic 目录含 Unix Flatpak `.var/app/com.heroicgameslauncher.hgl/config/heroic`。当前游戏列表只列 Steam、自动发现与手动条目，尚未列出 Legendary `installed.json` 中的游戏；上述元数据在 `app_name` 匹配的条目上生效。
+- `launch.rs`：支持 Steam（`steam://rungameid/...`，Windows 走 `steam.exe -applaunch`）与手动/自动发现游戏（可执行文件、Windows 游戏经 `wine` 并按需设置 `WINEPREFIX`）；`LaunchedGame` 轮询进程判断是否仍在运行。
+- `windows_registry.rs`（`#[cfg(windows)]`）：通过 `windows-sys` 调用 Win32 注册表 API 实现 `RegistryBackend` 的读写与子树删除（`HKCU`/`HKLM`）。
+
 ## 5. 应用层（`keepsake`，eframe）
 
 ### 5.1 启动与窗口
@@ -199,20 +210,23 @@ keepsake (app)  ──>  keepsake-host  ──>  keepsake-saves
 ### 5.2 工作线程模型
 
 - 所有引擎/IO 调用放入 `std::thread::spawn`，结果经 `std::sync::mpsc::channel<UiMessage>` 回传；`update()` 里 `try_recv()` 消费并 `ctx.request_repaint()`（线程完成时调用保存的 `egui::Context` 触发重绘）。
-- 消息类型覆盖：游戏列表刷新完成、备份列表加载完成、扫描预览完成、备份完成（`SavesBackupResult`）、恢复预览完成（`RestorePlan`）、恢复执行完成（`RestoreOutcome`）、撤销完成、管理操作完成（重命名/锁定/删除）、manifest 刷新完成、手动游戏保存完成。
+- 消息类型覆盖：游戏列表刷新完成、备份列表加载完成、扫描预览完成、备份完成（`SavesBackupResult`）、恢复预览完成（`RestorePlan`）、恢复执行完成（`RestoreOutcome`）、撤销完成、管理操作完成（重命名/锁定/删除）、manifest 刷新完成、手动游戏保存完成、游戏会话事件（启动失败/运行中/退出/周期备份/会话完成）。
 - 任务运行期间：界面显示进度文字（如「正在备份…」），备份/恢复/撤销/删除按钮禁用，防止与引擎进程级 `InFlight` 锁冲突；其他页签仍可切换。
 - 同一时刻只允许一个写操作（备份/恢复/撤销/删除/锁定/重命名/手动游戏保存）在途；只读任务（列表、扫描预览、manifest 刷新）可与写操作并行，但写操作完成后触发对应只读刷新。
+- manifest 刷新成功（`BgMsg::ManifestDone`）后触发游戏列表重扫，使自动发现条目按新 manifest 标题重新匹配；列表加载中收到的新刷新请求排队，待当前加载结束后再执行，避免重复并发扫描。
+- 启动游戏由 `session.rs` 后台线程完成：先做 pre-play 快照并启动存档目录监控（`realtime_learning` 开启时）与周期备份（配置了间隔时），再启动进程并轮询运行状态；退出后学习存档位置并调用 `backup_after_play`。
 
 ### 5.3 「游戏」页布局
 
 - 顶部栏：Tab「游戏」/「设置」；右侧 manifest 状态简标（`清单已缓存` / `清单未下载` / `刷新中…`）。
 - 左栏（宽约 260px）：
   - 搜索框（按标题/AppID 过滤，不区分大小写）。
-  - 游戏列表项：标题、来源标签（`Steam` / `手动`）、上次备份时间（来自 `settings.last_backups[game_key]`，缺失显示「—」）。
+  - 游戏列表项：标题、来源标签（`Steam` / `手动` / `目录`，自动发现条目显示「目录」）、上次备份时间（来自 `settings.last_backups[game_key]`，缺失显示「—」）。
 - 右栏（选中游戏）：
   - 标题 + `runner:app_name` 副本 + 安装目录 / Wine 前缀 / userdata 路径（存在才显示，选用可复制文本）。
-  - 操作按钮：「立即备份」「刷新」。
+  - 操作按钮：「启动游戏」（运行中显示已运行时间，退出后显示整理提示）、「立即备份」、「刷新」；「游戏退出后自动备份」开关（`auto_backup_override`）。
   - 「检测到的存档」折叠区：显示 `scan_preview` 的 `(root, rel, source)` 列表；空列表显示「未检测到存档文件，可添加自定义存档位置或刷新清单」。
+  - 「已学习存档位置」折叠区：显示 `settings.learned` 条目与已验证/待累计状态。
   - 「自定义存档位置」编辑：列出当前 `settings.game_paths[key].paths`（根类型下拉：`prefix` `install` `userdata` `home` `absolute`，加子路径/绝对路径文本框）；支持添加与删除单项，保存后写 `settings.game_paths`（空列表清除该键，保留该游戏的 `registry` 配置）。
     - 保存前校验：非 `absolute` 根类型的子路径必须非空（引擎允许空子路径，但会扫描整个根目录，界面不允许）；`absolute` 路径必须非空且为绝对路径或以 `~/` 开头；校验失败不保存并提示原因。
   - 「备份列表」：每行显示时间、模式中文标签（`auto`→自动、`periodic`→周期、`manual`→手动、`pre-restore`→恢复前、`legacy`→旧格式）、文件数、大小（人类可读）、备注、锁定标记、只读标记（`BackupEntry.read_only()` 为真时显示「只读」且禁用编辑/删除按钮）。
@@ -236,7 +250,7 @@ keepsake (app)  ──>  keepsake-host  ──>  keepsake-saves
    - 顶部显示备份时间与模式；若 `plan.target.missing_prefix()` 为真，黄色警告「未找到该游戏的 Wine/Proton 前缀，Wine 内路径可能无法恢复」；Steam 游戏若 `steam_game_running(app_id)` 为真，黄色警告「检测到游戏正在运行，恢复可能被游戏覆盖，建议先关闭游戏」（非 Windows 实检；Windows 首版不检测）。
    - 文件表格：勾选框（`PlannedFile.selected`，默认全选）、目标路径（`target`）、状态（`New`→新增、`Replaced`→覆盖、`Unchanged`→未变化）、大小；勾选修改仅影响本次执行的 `plan`（按勾选重新筛选后传给引擎前保持 `RestorePlan` 结构，只改 `selected` 字段）。
    - 注册表区（若有 `plan.registry`）：显示键路径、状态与勾选框（与文件同样可取消勾选）。
-   - 未映射项区（`plan.unresolved`，`(显示路径, 原因)`）：单独列出，不可恢复。宿主 `registry_backend` 返回 `None`（如 Windows、或非 Windows 但前缀不存在）或前缀缺失时，引擎会把注册表条目标记为未映射放入此区（原因原文由引擎给出），界面在此区展示并注明涉及注册表，不做假恢复。
+   - 未映射项区（`plan.unresolved`，`(显示路径, 原因)`）：单独列出，不可恢复。宿主 `registry_backend` 返回 `None`（非 Windows 且前缀不存在）或前缀缺失时，引擎会把注册表条目标记为未映射放入此区（原因原文由引擎给出），界面在此区展示并注明涉及注册表，不做假恢复。
    - 统计：覆盖 N 个、新增 M 个、未变化 K 个。
    - 按钮：「取消」「确认恢复」（无任何选中项时禁用）。
 3. 确认 → 工作线程 `apply_restore(&plan, &undo_root, &game.app_name, Some(&pre_restore_dir))`，其中 `pre_restore_dir = backup_root/game_folder(title, app_name)`（由 `backup_root_path` 与 `manifest::game_folder` 计算；引擎内部按需创建目录，若没有需要覆盖的文件则不生成 pre-restore 备份）。
@@ -248,27 +262,26 @@ keepsake (app)  ──>  keepsake-host  ──>  keepsake-saves
 - 数据目录只读展示（可复制文本）。
 - 「备份」分组：
   - 备份目录（文本框，空=默认 `<data>/saves`；下方显示当前生效绝对路径）。
-  - 备份开关（`mode`: `manual`=开启 / `off`=关闭；保存 `SavesSettings.mode`，不暴露 `auto`）。
+  - 备份开关（`mode`: `auto`=开启（自动备份）/ `manual`=开启（手动备份）/ `off`=关闭）。
+  - 运行中定时备份间隔（分钟，空或 0=关闭，`interval_minutes`）。
+  - 实时监控存档目录（`realtime_learning`，用于会话学习）；仅失败时提示（`notify_only_on_failure`）。
   - 每游戏保留份数（数字输入，0=不限）。
   - 每游戏总大小上限（MB 输入，0=不限；存取换算 `max_backup_bytes`）。
   - 压缩备份（勾选框，`compress_backups`）。
   - 额外只读恢复目录（列表增删，`restore_paths`；提示这些目录中的备份只能读取/恢复）。
-  - 保存按钮：写 `settings.json` 原子落盘；文本框校验失败（非数字）时不保存并提示。
+  - 游戏库目录（列表增删，写 `libraries.json`，用于自动发现；目录必须存在，`~` 会展开）。
+  - 保存按钮：写 `settings.json` 与 `libraries.json` 原子落盘；文本框校验失败（非数字）时不保存并提示。
 - 「清单」分组：
   - 来源 URL（`MANIFEST_URL`）只读展示；状态：是否已缓存、`fetched_at` 本地时间（无则「未下载」）。
   - 「立即刷新」按钮：工作线程 `refresh(true)`，期间禁用；结果提示 `Updated`→「已更新」、`NotModified`→「已是最新」、`FreshCache`→「缓存仍在有效期内」、`CachedFallback`→「刷新失败，继续使用旧缓存」（附原因）。
 - 「手动游戏」分组：
-  - 列表（标题、安装目录、平台、前缀），支持添加、编辑、删除（删除前确认，说明保留备份与设置）。
+  - 列表（标题、安装目录、平台、前缀、自动发现标记），支持添加、编辑、删除（删除前确认，说明保留备份与设置）；自动发现条目编辑后转为普通手动游戏。
   - 表单字段：名称（必填）、安装目录（可选）、可执行文件（可选）、平台（`未指定` / `Windows` / `Linux`）、Wine 前缀（可选，保留 `~` 写法原样存储）。
   - 校验：名称非空；保存后刷新游戏列表并保留当前选中（若被删则清空选中）。
 
 ### 5.7 中文字体加载
 
-- 启动时按序查找系统字体（用 `fontdb::Database::load_system_fonts()`，按族名精确/不区分大小写匹配）：
-  `Noto Sans CJK SC`、`Noto Sans SC`、`Source Han Sans SC`、`Microsoft YaHei`、`PingFang SC`、`WenQuanYi Zen Hei`、`WenQuanYi Micro Hei`、`LXGW WenKai`、`SimSun`。
-- 环境变量 `KEEPSAKE_CJK_FONT=/path/to/font` 可强制指定文件。
-- 找到后把字体字节以 `FontData` 方式前置到 `FontDefinitions::families[Proportional]` 与 `Monospace` 的 fallback 之前（即优先中文字体，再回落到 egui 默认字体）。
-- 找不到时：界面仍运行，顶部黄色提示「未找到系统中文字体，界面中文可能显示为方框；可设置 KEEPSAKE_CJK_FONT」。
+- 不打包字体文件，也不在应用内手动加载字体：使用 eframe/egui（0.37+ 默认启用）的系统字体回退渲染中文界面。
 - 不向仓库添加任何字体文件，不新增第三方署名。
 
 ### 5.8 错误处理与文案
@@ -280,16 +293,16 @@ keepsake (app)  ──>  keepsake-host  ──>  keepsake-saves
 
 ## 6. 依赖
 
-新增 workspace 依赖（都需与 workspace `rust-version = 1.95.0` 兼容，已查 crates.io 当前版本）：
+workspace 依赖（都需与 workspace `rust-version = 1.95.0` 兼容）：
 
-- `eframe = "0.38"`、`egui = "0.38"`（MIT OR Apache-2.0，rust_version 1.95）
-- `dirs = "7"`（MIT OR Apache-2.0）
-- `env_logger = "0.11"`（MIT OR Apache-2.0）
-- `fontdb = "0.24"`（MIT）
+- `eframe = "0.38"`、`egui = "0.38"`
+- `dirs = "7"`、`env_logger = "0.11"`
+- `windows-sys = "0.61"`（Windows 注册表与文件系统测试）
+- 引擎依赖：`anyhow`、`chrono`、`flate2`、`indexmap`、`log`、`notify`、`serde`、`serde_json`、`serde-saphyr`、`sha2`、`ureq`、`zip`
 
-`crates/host` 依赖：`keepsake-saves`、`anyhow`、`chrono`、`dirs`、`log`、`serde`、`serde_json`。
-`crates/app` 依赖：`keepsake-host`、`keepsake-saves`、`eframe`、`egui`、`fontdb`、`env_logger`、`log`、`anyhow`。
-dev 依赖：`tempfile`（宿主测试）。
+`crates/saves` 依赖：`anyhow`、`chrono`、`flate2`、`indexmap`、`log`、`notify`、`serde`、`serde_json`、`serde-saphyr`、`sha2`、`ureq`、`zip`；dev 依赖 `tempfile`。
+`crates/host` 依赖：`keepsake-saves`、`anyhow`、`chrono`（serde）、`dirs`、`log`、`serde`、`serde_json`；Windows 依赖 `windows-sys`（`Win32_System_Registry`、`Win32_Foundation`）；dev 依赖 `sha2`、`tempfile`。
+`crates/app` 依赖：`keepsake-host`、`keepsake-saves`、`eframe`、`egui`、`env_logger`、`log`、`anyhow`。
 
 不新增字体、图标、图片等第三方文件；如实施中加入任何此类文件，必须登记到 `THIRD-PARTY-NOTICES.md` 并在 `licenses/` 附许可全文。
 
@@ -301,9 +314,12 @@ dev 依赖：`tempfile`（宿主测试）。
 2. 设置：缺失→默认且 `mode == "manual"`；非法 JSON→错误且不覆盖；未知顶层键与 `game_paths` 内未知键往返保留；`record_saves_backup` 成功/失败字段语义；`record_learned_saves` 会话累加、噪音过滤、父路径去重；`import_learned_saves` 置 `verified`；`cleanup_learned_noise` 删除计数与无变化不写盘。
 3. Steam：`libraryfolders.vdf` 新旧两种格式、重复库去重；`appmanifest_*.acf` 解析与过滤（Proton / Steam Linux Runtime / 空名）；多库同 appid 保留首个；`steam_data` 返回 install/userdata/library_roots。
 4. 手动游戏：CRUD、`app_name` 唯一且稳定、重命名不改 `app_name`；`sideload`/`configured_wine_prefix`/`shared_wine_prefixes`（单用 vs 共用前缀）。
-5. `SavesHost::registry_backend`：非 Windows 下前缀存在→`Some`，否则 `None`；`save_manifest` 随缓存文件变化刷新。
+5. `SavesHost::registry_backend`：非 Windows 下前缀存在→`Some`，否则 `None`；Windows 恒返回 `WindowsRegistry`（真实注册表 API 由在线 Windows CI 覆盖）；`save_manifest` 随缓存文件变化刷新。
 6. manifest：`refresh` 用假 `ManifestFetcher`（实现 `ManifestFetcher` 的测试替身）走 `ManifestStore::sync`——首次写入、304、失败回退与 `status()` 字段；UI 侧 `refresh` 映射各 `SyncSource` 的状态（宿主提供映射函数并测）。
 7. 游戏列表排序与搜索辅助函数。
+8. 自动发现：游戏库目录与 Wine 前缀扫描、Uninstall 注册表条目过滤、manifest 标题匹配与版本/版次变体、已有游戏去重、用户编辑接管、目录删除后清理、manifest 刷新后标题重匹配。
+9. Epic/Legendary 元数据：`LEGENDARY_CONFIG_PATH` 优先级、Heroic/Flatpak 目录、`installed.json` 字段与 `GamesConfig` 存档路径读取。
+10. 启动规格：Steam AppID 校验、手动游戏相对可执行文件解析、Windows 游戏 wine 启动与 `WINEPREFIX`。
 
 ### 7.2 `keepsake` 应用测试
 
@@ -333,7 +349,7 @@ dev 依赖：`tempfile`（宿主测试）。
 ## 9. 风险与明确取舍
 
 - **eframe 在 Linux CI runner 的链接依赖**：首次 CI 验证，缺库则按报错在 workflow 安装。
-- **Windows 无注册表后端**：备份时若 manifest/配置含注册表键，结果 `warnings` 会显示失败项，恢复预览与执行按引擎语义提示；不静默丢失也不伪造成功。
+- **Windows 注册表后端**：`windows_registry.rs` 只通过在线 Windows CI 编译与单测验证，未在真实 Windows 用户环境实跑；涉及注册表键的备份/恢复会直接读写 HKCU/HKLM。
 - **中文字体依赖系统**：找不到时降级显示并提示，不打包字体。
 - **`.acf` 非游戏过滤是启发式**：按名称前缀过滤，可能残留个别工具条目或误滤；用户可按标题判断，不影响已有备份。
 - **备份列表中的旧格式条目**：只读展示，不支持重命名/删除/锁定，界面明确标注只读。
